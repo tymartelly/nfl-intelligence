@@ -1,0 +1,41 @@
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Testing cache
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local database and data
+data/
+*.duckdb
+*.duckdb.wal
+*.parquet
+
+# Backups and logs
+backups/
+logs/
+reports/
+*.log
+
+# Credentials and secrets
+.env
+.env.*
+.streamlit/secrets.toml
+*.pem
+*.key
+
+# Local editor settings
+.vscode/
+
+# Operating system files
+.DS_Store
+Thumbs.db

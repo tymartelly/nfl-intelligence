@@ -1,0 +1,13 @@
+
+streamlit
+nflreadpy
+polars
+duckdb
+pandas
+numpy
+scipy
+scikit-learn
+plotly
+pyarrow
+requests
+pytest

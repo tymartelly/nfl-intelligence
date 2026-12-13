@@ -1,0 +1,104 @@
+
+import logging
+from datetime import datetime
+from pathlib import Path
+
+import nflreadpy as nfl
+from data_quality import clean_player_statistics
+from database import (
+    initialize_database,
+    update_season_schedule,
+    update_season_statistics,
+    database_status
+)
+
+BASE_DIR = Path(__file__).resolve().parent
+
+LOG_DIR = BASE_DIR / "logs"
+LOG_DIR.mkdir(exist_ok=True)
+
+CURRENT_SEASON = 2026
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(message)s",
+    handlers=[
+        logging.FileHandler(
+            LOG_DIR / "sync.log",
+            encoding="utf-8"
+        ),
+        logging.StreamHandler()
+    ]
+)
+
+
+def sync_all():
+
+    start = datetime.now()
+
+    logging.info("Starting NFL synchronization")
+
+    try:
+
+        initialize_database()
+
+        logging.info("Downloading schedules")
+
+        schedules = nfl.load_schedules(
+            seasons=[CURRENT_SEASON]
+        ).to_pandas()
+
+        update_season_schedule(
+            CURRENT_SEASON,
+            schedules
+        )
+
+        logging.info("Downloading team statistics")
+
+        teams = nfl.load_team_stats(
+            seasons=[CURRENT_SEASON],
+            summary_level="week"
+        ).to_pandas()
+
+        update_season_statistics(
+            "team_stats",
+            CURRENT_SEASON,
+            teams
+        )
+
+        
+        logging.info("Downloading player statistics")
+
+        players = nfl.load_player_stats(
+            seasons=[CURRENT_SEASON],
+            summary_level="week"
+        ).to_pandas()
+
+        players = clean_player_statistics(
+            players,
+            CURRENT_SEASON
+        )
+
+        update_season_statistics(
+            "player_stats",
+            CURRENT_SEASON,
+            players
+        )
+
+
+        elapsed = datetime.now() - start
+
+        logging.info("Synchronization successful")
+        logging.info(f"Elapsed time: {elapsed}")
+
+        print("\nDATABASE REGISTRY")
+        print(database_status().to_string(index=False))
+
+    except Exception:
+
+        logging.exception("Synchronization failed")
+        raise
+
+
+if __name__ == "__main__":
+    sync_all()
