@@ -557,24 +557,134 @@ elif page == "Player Statistics":
                     int(player["games"])
                 )
 
-                c2.metric(
-                    "Passing Yards",
-                    player["passing_yards"]
-                )
+                if position == "QB":
 
-                c3.metric(
-                    "Rushing Yards",
-                    player["rushing_yards"]
-                )
+                    c2.metric(
+                        "Passing Yards",
+                        player["passing_yards"]
+                    )
 
-                c4.metric(
-                    "Receiving Yards",
-                    player["receiving_yards"]
-                )
+                    c3.metric(
+                        "Passing Touchdowns",
+                        player["passing_tds"]
+                    )
+
+                    c4.metric(
+                        "Rushing Yards",
+                        player["rushing_yards"]
+                    )
+
+                elif position == "RB":
+
+                    c2.metric(
+                        "Rushing Yards",
+                        player["rushing_yards"]
+                    )
+
+                    c3.metric(
+                        "Rushing Touchdowns",
+                        player["rushing_tds"]
+                    )
+
+                    c4.metric(
+                        "Receiving Yards",
+                        player["receiving_yards"]
+                    )
+
+                else:
+
+                    c2.metric(
+                        "Receiving Yards",
+                        player["receiving_yards"]
+                    )
+
+                    c3.metric(
+                        "Receptions",
+                        player["receptions"]
+                    )
+
+                    c4.metric(
+                        "Receiving Touchdowns",
+                        player["receiving_tds"]
+                    )
 
                 st.divider()
+                position_metrics = {
+                    "QB": [
+                        "passing_yards",
+                        "passing_tds",
+                        "passing_interceptions",
+                        "completions",
+                        "attempts",
+                        "rushing_yards",
+                        "rushing_tds",
+                        "carries"
+                    ],
+                    "RB": [
+                        "rushing_yards",
+                        "rushing_tds",
+                        "carries",
+                        "receiving_yards",
+                        "receiving_tds",
+                        "receptions",
+                        "targets"
+                    ],
+                    "WR": [
+                        "receiving_yards",
+                        "receiving_tds",
+                        "receptions",
+                        "targets",
+                        "rushing_yards",
+                        "rushing_tds",
+                        "carries"
+                    ],
+                    "TE": [
+                        "receiving_yards",
+                        "receiving_tds",
+                        "receptions",
+                        "targets",
+                        "rushing_yards",
+                        "rushing_tds",
+                        "carries"
+                    ]
+                }
+
+                selected_metrics = position_metrics[position]
+
+                summary_columns = [
+                    "player_name",
+                    "position",
+                    "teams",
+                    "games"
+                ] + selected_metrics
+
+                log_columns = [
+                    "week",
+                    "team",
+                    "opponent_team"
+                ] + selected_metrics
+
+                filtered_summary = summary[
+                    [
+                        col for col in summary_columns
+                        if col in summary.columns
+                    ]
+                ]
+
+                filtered_logs = logs[
+                    [
+                        col for col in log_columns
+                        if col in logs.columns
+                    ]
+                ]
 
                 st.subheader("Season Statistics")
+
+                st.dataframe(
+                    filtered_summary,
+                    hide_index=True,
+                    width="stretch"
+                )
 
                 st.dataframe(
                     summary,
@@ -586,33 +696,25 @@ elif page == "Player Statistics":
 
                 metric = st.selectbox(
                     "Select Statistic",
-                    [
-                        "passing_yards",
-                        "passing_tds",
-                        "completions",
-                        "attempts",
-                        "rushing_yards",
-                        "rushing_tds",
-                        "carries",
-                        "receiving_yards",
-                        "receiving_tds",
-                        "receptions",
-                        "targets",
-                        "def_sacks",
-                        "def_interceptions",
-                        "def_tackles_solo"
-                    ]
+                    options=[
+                        col for col in selected_metrics
+                        if col in logs.columns
+                    ],
+                    format_func=lambda col: (
+                        col.replace("_", " ").title()
+                    ),
+                    key=f"weekly_metric_{season}_{position}"
                 )
 
                 st.plotly_chart(
-    player_line_chart(logs, metric),
-    width="stretch"
-)
+                    player_line_chart(logs, metric),
+                    width="stretch"
+                )
 
                 st.subheader("Individual Game Logs")
 
                 st.dataframe(
-                    logs,
+                    filtered_logs,
                     hide_index=True,
                     width="stretch"
                 )
