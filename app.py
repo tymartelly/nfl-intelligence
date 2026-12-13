@@ -686,12 +686,6 @@ elif page == "Player Statistics":
                     width="stretch"
                 )
 
-                st.dataframe(
-                    summary,
-                    hide_index=True,
-                    width="stretch"
-                )
-
                 st.subheader("Weekly Performance")
 
                 metric = st.selectbox(
