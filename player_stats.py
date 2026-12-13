@@ -24,6 +24,7 @@ def get_players(season, position):
             SELECT
                 player_id,
                 MAX(player_display_name) AS player_name,
+                MAX(headshot_url) AS headshot_url,
                 STRING_AGG(DISTINCT team, ', ') AS teams
             FROM player_stats
             WHERE season = ?

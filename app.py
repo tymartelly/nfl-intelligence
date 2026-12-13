@@ -543,12 +543,40 @@ elif page == "Player Statistics":
 
                 st.divider()
 
-                st.header(player["player_name"])
+                photo_col, info_col = st.columns([1, 4])
 
-                st.caption(
-                    f'{player["position"]} | '
-                    f'{player["teams"]} | {season}'
-                )
+                with photo_col:
+
+                    headshot = player.get("headshot_url")
+
+                    if (
+                        isinstance(headshot, str)
+                        and headshot.startswith("https://")
+                    ):
+                        st.image(headshot, width=150)
+
+                    else:
+                        st.caption("Headshot unavailable")
+
+                with info_col:
+
+                    st.title(player["player_name"])
+
+                    position_names = {
+                        "QB": "Quarterback",
+                        "RB": "Running Back",
+                        "WR": "Wide Receiver",
+                        "TE": "Tight End"
+                    }
+
+                    st.markdown(
+                        f"**{position_names.get(position, position)}**"
+                        f" | {player['teams']}"
+                    )
+
+                    st.caption(f"{season} NFL Season")
+
+                st.divider()
 
                 c1, c2, c3, c4 = st.columns(4)
 
