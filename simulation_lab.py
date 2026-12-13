@@ -16,30 +16,22 @@ from game_center import (
     get_game_team_stats,
     get_game_player_stats
 )
+
+
 def get_game_window(gameday, gametime):
-
     day = pd.to_datetime(gameday).day_name()
-
     try:
         hour = int(str(gametime).split(":")[0])
     except (ValueError, TypeError):
         return day
-
     if day == "Thursday" and hour >= 19:
         return "TNF"
-
     if day == "Sunday":
-        if hour >= 19:
-            return "SNF"
-        elif hour >= 16:
-            return "Sunday Late"
-        else:
-            return "Sunday Early"
-
+        return "SNF" if hour >= 19 else "Sunday Late" if hour >= 16 else "Sunday Early"
     if day == "Monday" and hour >= 19:
         return "MNF"
-
     return day
+
 
 def get_current_week(season):
 
@@ -542,12 +534,10 @@ def render_simulation_lab():
         return
 
     game_options = {
-    row.game_id: (
-        f"{get_game_window(row.gameday, row.gametime)}"
-        f" — {row.away_team} @ {row.home_team}"
-    )
-    for row in games.itertuples()
-}
+        row.game_id:
+        f"{get_game_window(row.gameday, row.gametime)} — {row.away_team} @ {row.home_team}"
+        for row in games.itertuples()
+    }
 
     game_id = st.selectbox(
         "Select NFL Matchup",
@@ -571,21 +561,8 @@ def render_simulation_lab():
         st.header(game["home_team"])
 
     st.caption(f"Season {season} | Week {week} | {game['gameday']}")
-    completed = (
-        pd.notna(game["home_score"])
-        and pd.notna(game["away_score"])
-    )
-
-    if completed:
-        render_box_score(game)
-    else:
-        st.info(
-            "Upcoming matchup. Historical box score "
-            "will become available after the game "
-            "and database synchronization."
-        )
-
     st.divider()
+    st.caption("The educational simulator is independent of the selected NFL matchup.")
     render_synthetic_game()
     st.divider()
     st.caption("Simulation Lab V0.2.1 | Historical Research | Data: nflverse")
