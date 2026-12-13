@@ -1,4 +1,5 @@
 
+import threading
 import streamlit as st
 from charts import (
     team_bar_chart,
@@ -31,16 +32,51 @@ from data_loader import (
     load_completed_games
 )
 from quality_dashboard import render_quality_dashboard
-from database import database_status, DB_PATH
-
+from database import database_status, DB_PATH, get_connection
+from bootstrap import bootstrap_database
 st.set_page_config(
     page_title="NFL Intelligence",
     page_icon="🏈",
     layout="wide"
 )
 
+REQUIRED_TABLES = {"teams", "schedules", "team_stats", "player_stats", "data_registry"}
+
+
+@st.cache_resource
+def initialization_lock():
+    return threading.Lock()
+
+
+def missing_database_tables():
+    with get_connection() as conn:
+        existing = {row[0] for row in conn.execute("SHOW TABLES").fetchall()}
+    return REQUIRED_TABLES - existing
+
+
+def initialize_application():
+    with initialization_lock():
+        missing = missing_database_tables()
+        if missing:
+            print(f"Missing database tables: {sorted(missing)}", flush=True)
+            bootstrap_database()
+            st.cache_data.clear()
+        missing = missing_database_tables()
+        if missing:
+            raise RuntimeError(
+                "Bootstrap did not create required tables: " + ", ".join(sorted(missing))
+            )
+
+
+try:
+    with st.spinner("Checking NFL Intelligence database..."):
+        initialize_application()
+except Exception as error:
+    st.error(f"Application initialization failed: {error}")
+    st.stop()
+
 st.sidebar.title("🏈 NFL Intelligence")
-st.sidebar.caption("Version 0.14.0")
+st.sidebar.caption("Version 0.16.0")
 
 try:
     seasons = load_seasons()
@@ -89,7 +125,7 @@ if page == "Dashboard":
     c3.metric("Completed Games", len(games))
     c4.metric("Database", "DuckDB")
 
-    st.success("Local database connection successful")
+    st.success("Database connection successful")
 
     st.divider()
     st.subheader("Historical Game Results")
@@ -627,4 +663,4 @@ else:
 
 st.sidebar.divider()
 st.sidebar.success("Database Connected")
-st.sidebar.caption("NFL Intelligence V0.14.0")
+st.sidebar.caption("NFL Intelligence V0.16.0")
