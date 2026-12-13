@@ -20,6 +20,7 @@ from player_stats import (
     get_player_game_logs,
     get_player_season_stats
 )
+from simulation_lab import render_simulation_lab
 
 from advanced_stats import (
     get_advanced_statistics,
@@ -107,6 +108,7 @@ page = st.sidebar.radio(
         "Advanced Statistics",
         "Defensive Rankings",
         "Player Statistics",
+        "Simulation Lab",
         "Historical Games",
         "Data Center",
         "Data Quality Center"
