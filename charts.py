@@ -34,34 +34,65 @@ def team_bar_chart(data, metric, title, ascending=False):
 
 def player_line_chart(data, metric):
 
-    title = metric.replace("_", " ").title()
+    chart_data = data.sort_values("week").copy()
 
-    fig = px.line(
-        data.sort_values("week"),
+    season_average = chart_data[metric].mean()
+
+    metric_name = (
+        metric.replace("_", " ")
+        .replace("tds", "touchdowns")
+        .title()
+    )
+
+    fig = px.bar(
+        chart_data,
         x="week",
         y=metric,
-        markers=True,
-        title=f"Weekly {title}",
+        text=metric,
+        title=(
+            f"{metric_name} | "
+            f"Season AVG: {season_average:.1f}"
+        ),
         template="plotly_dark"
     )
 
     fig.update_traces(
-        line=dict(
-            color="#3B82F6",
-            width=3
-        ),
-        marker=dict(size=8)
+        marker_color="#3B82F6",
+        marker_line_width=0,
+        textposition="outside",
+        texttemplate="%{y:g}",
+        textfont=dict(size=13),
+        cliponaxis=False,
+        hovertemplate=(
+            "Week %{x}<br>"
+            + metric_name
+            + ": %{y}<extra></extra>"
+        )
     )
 
     fig.update_layout(
-        height=400,
+        height=450,
         paper_bgcolor="#0B1120",
         plot_bgcolor="#0B1120",
-        xaxis_title="NFL Week",
-        yaxis_title=title
+        font=dict(color="#F1F5F9"),
+        title_font_size=20,
+        bargap=0.25,
+        showlegend=False,
+        margin=dict(l=50, r=30, t=80, b=50)
     )
 
-    fig.update_xaxes(dtick=1)
+    fig.update_xaxes(
+        title="Week",
+        type="category",
+        categoryorder="array",
+        categoryarray=chart_data["week"].tolist()
+    )
+
+    fig.update_yaxes(
+        title=metric_name,
+        gridcolor="#263244",
+        zeroline=True
+    )
 
     return fig
 
