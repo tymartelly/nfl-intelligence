@@ -487,7 +487,8 @@ elif page == "Player Statistics":
 
         position = st.selectbox(
             "Select Position",
-            positions
+            sorted(positions),
+            key=f"position_selector_{season}"
         )
 
         players = get_players(season, position)
@@ -498,22 +499,30 @@ elif page == "Player Statistics":
         else:
 
             player_options = {
-                row.player_id:
+                str(row.player_id):
                 f"{row.player_name} ({row.teams})"
                 for row in players.itertuples()
             }
 
+            player_ids = sorted(
+                player_options,
+                key=lambda pid: (
+                    player_options[pid].casefold(),
+                    pid
+                )
+            )
+
             player_id = st.selectbox(
                 "Search or Select Player",
-                options=list(player_options.keys()),
-                format_func=lambda x: player_options[x]
+                options=player_ids,
+                format_func=lambda pid: player_options[pid],
+                key=f"player_selector_{season}_{position}"
             )
 
             summary = get_player_season_stats(
                 player_id,
                 season
             )
-
             logs = get_player_game_logs(
                 player_id,
                 season
