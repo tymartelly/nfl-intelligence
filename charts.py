@@ -60,13 +60,13 @@ def player_line_chart(data, metric):
         marker_color="#3B82F6",
         marker_line_width=0,
         textposition="outside",
-        texttemplate="%{y:g}",
+        texttemplate="%{y:.0f}",
         textfont=dict(size=13),
         cliponaxis=False,
         hovertemplate=(
             "Week %{x}<br>"
             + metric_name
-            + ": %{y}<extra></extra>"
+            + ": %{y:.0f}<extra></extra>"
         )
     )
 
@@ -91,7 +91,8 @@ def player_line_chart(data, metric):
     fig.update_yaxes(
         title=metric_name,
         gridcolor="#263244",
-        zeroline=True
+        zeroline=True,
+        tickformat=".0f"
     )
 
     return fig
