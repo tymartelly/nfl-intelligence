@@ -743,6 +743,9 @@ elif page == "Player Statistics":
                     width="stretch"
                 )
 
+elif page == "Simulation Lab":
+
+    render_simulation_lab()
 
 elif page == "Historical Games":
 
