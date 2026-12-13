@@ -76,6 +76,7 @@ def get_player_season_stats(player_id, season):
         return conn.execute("""
             SELECT
                 MAX(player_display_name) AS player_name,
+                MAX(headshot_url) AS headshot_url,
                 MAX(position) AS position,
                 STRING_AGG(DISTINCT team, ', ') AS teams,
                 COUNT(DISTINCT game_id) AS games,
