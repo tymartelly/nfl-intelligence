@@ -21,7 +21,7 @@ from player_stats import (
     get_player_season_stats
 )
 from simulation_lab import render_simulation_lab
-
+from roster_dashboard import render_roster_dashboard
 from advanced_stats import (
     get_advanced_statistics,
     get_yards_allowed
@@ -40,9 +40,9 @@ st.set_page_config(
     page_icon="🏈",
     layout="wide"
 )
-
+from roster_stats import get_player_bio
 REQUIRED_TABLES = {"teams", "schedules", "team_stats", "player_stats", "data_registry"}
-
+from efficiency_dashboard import render_efficiency_dashboard
 
 @st.cache_resource
 def initialization_lock():
@@ -108,7 +108,9 @@ page = st.sidebar.radio(
         "Advanced Statistics",
         "Defensive Rankings",
         "Player Statistics",
+        "NFL Rosters",
         "Simulation Lab",
+        "NFL Game Efficiency",
         "Historical Games",
         "Data Center",
         "Data Quality Center"
@@ -542,7 +544,7 @@ elif page == "Player Statistics":
             else:
 
                 player = summary.iloc[0]
-
+                bio = get_player_bio(player_id)
                 st.divider()
 
                 photo_col, info_col = st.columns([1, 4])
@@ -577,7 +579,16 @@ elif page == "Player Statistics":
                     )
 
                     st.caption(f"{season} NFL Season")
+                    if not bio.empty and len(bio) == 1:
+                        details = bio.iloc[0]
 
+                        st.write("College:", details["college"])
+                        st.write("NFL Experience:", details["years_exp"])
+                        st.write("Jersey Number:", details["jersey_number"])
+                        st.write("Draft Pick:", details["draft_number"])
+                        st.write("Rookie Year:", details["rookie_year"])
+                    else:
+                        st.caption("Unique biography unavailable.")
                 st.divider()
 
                 c1, c2, c3, c4 = st.columns(4)
@@ -742,7 +753,8 @@ elif page == "Player Statistics":
                     hide_index=True,
                     width="stretch"
                 )
-
+elif page == "NFL Rosters":
+    render_roster_dashboard()
 elif page == "Simulation Lab":
 
     render_simulation_lab()
@@ -767,6 +779,9 @@ elif page == "Historical Games":
 elif page == "Data Quality Center":
 
     render_quality_dashboard()
+    
+elif page == "NFL Game Efficiency":
+    render_efficiency_dashboard()
 
 elif page == "Data Center":
 

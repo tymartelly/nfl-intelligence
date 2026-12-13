@@ -26,11 +26,12 @@ def initialize_database():
 
 def save_table(table_name, dataframe):
     allowed_tables = {
-    "teams",
-    "schedules",
-    "team_stats",
-    "player_stats"
-}
+        "teams",
+        "schedules",
+        "team_stats",
+        "player_stats",
+        "rosters"
+    }
 
     if table_name not in allowed_tables:
         raise ValueError("Unsupported table name")
