@@ -1,4 +1,5 @@
-
+import numpy as np
+import plotly.express as px
 import streamlit as st
 import pandas as pd
 
@@ -228,6 +229,27 @@ def render_box_score(game):
                         columns
                     )
 
+def render_simulation_experiment():
+    st.subheader("Statistical Simulation")
+    st.caption("Synthetic Monte Carlo experiment — independent of selected NFL teams")
+    iterations = st.selectbox("Simulation Iterations", [1000, 5000, 10000, 25000], index=2, key="lab_iterations")
+    seed = st.number_input("Random Seed", min_value=0, value=42, step=1, key="lab_seed")
+    config = (int(iterations), int(seed))
+    if st.button("Run Simulation", type="primary", key="lab_run"):
+        rng = np.random.default_rng(config[1])
+        st.session_state["lab_results"] = (config, rng.normal(100, 20, config[0]))
+    saved = st.session_state.get("lab_results")
+    if saved is not None and saved[0] == config:
+        results = saved[1]
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Mean", f"{results.mean():.1f}")
+        c2.metric("Median", f"{np.median(results):.1f}")
+        c3.metric("Simulations", f"{len(results):,}")
+        fig = px.histogram(x=results, nbins=40, template="plotly_dark", title="Synthetic distribution")
+        st.plotly_chart(fig, width="stretch")
+    elif saved is not None:
+        st.info("Settings changed. Run the simulation again.")
+
 
 def render_simulation_lab():
 
@@ -236,6 +258,9 @@ def render_simulation_lab():
     st.caption(
         "Weekly Matchups | Historical Football Research"
     )
+
+    render_simulation_experiment()
+    st.divider()
 
     with get_connection() as conn:
 
@@ -329,11 +354,8 @@ def render_simulation_lab():
     )
 
     if completed:
-
         render_box_score(game)
-
     else:
-
         st.info(
             "Upcoming matchup. Historical box score "
             "will become available after the game "
@@ -343,6 +365,6 @@ def render_simulation_lab():
     st.divider()
 
     st.caption(
-        "Simulation Lab V0.2.0 | "
+        "Simulation Lab V0.2.1 | "
         "Historical Research | Data: nflverse"
     )
