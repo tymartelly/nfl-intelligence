@@ -2,7 +2,12 @@ import numpy as np
 import plotly.express as px
 import streamlit as st
 import pandas as pd
-
+from simulation.engine import SimulationEngine
+from simulation.box_score import (
+    format_box_score,
+    box_score_to_json,
+)
+from simulation.statistics import StatisticsAccumulator
 from datetime import date
 from database import get_connection
 from game_center import (
@@ -61,14 +66,14 @@ def render_box_score(game):
     left, right = st.columns(2)
 
     with left:
-        st.caption("HOME TEAM")
-        st.header(home)
-        st.title(str(int(game["home_score"])))
-
-    with right:
         st.caption("AWAY TEAM")
         st.header(away)
         st.title(str(int(game["away_score"])))
+
+    with right:
+        st.caption("HOME TEAM")
+        st.header(home)
+        st.title(str(int(game["home_score"])))
 
     team_data = get_game_team_stats(
         game["game_id"]
@@ -124,16 +129,16 @@ def render_box_score(game):
         c1, c2, c3 = st.columns([1, 2, 1])
 
         c1.write(
-            f"**{home_value:.0f}**"
-            if pd.notna(home_value)
+            f"**{away_value:.0f}**"
+            if pd.notna(away_value)
             else "MISSING"
         )
 
         c2.write(label)
 
         c3.write(
-            f"**{away_value:.0f}**"
-            if pd.notna(away_value)
+            f"**{home_value:.0f}**"
+            if pd.notna(home_value)
             else "MISSING"
         )
 
@@ -198,8 +203,8 @@ def render_box_score(game):
             left, right = st.columns(2)
 
             for container, team in [
-                (left, home),
-                (right, away)
+                (left, away),
+                (right, home)
             ]:
 
                 with container:
@@ -251,15 +256,214 @@ def render_simulation_experiment():
         st.info("Settings changed. Run the simulation again.")
 
 
-def render_simulation_lab():
+def render_synthetic_game():
+    """Render the synthetic football simulation interface."""
 
-    st.title("NFL Simulation Lab")
+    st.subheader("Football Simulation Engine")
 
     st.caption(
-        "Weekly Matchups | Historical Football Research"
+        "Educational simulation using fictional teams "
+        "and synthetic player statistics."
     )
 
-    render_simulation_experiment()
+    seed = st.number_input(
+        "Simulation Seed",
+        min_value=0,
+        max_value=999999,
+        value=42,
+        step=1,
+        key="football_simulation_seed"
+    )
+
+    if st.session_state.get("last_simulation_seed") != int(seed):
+        st.session_state.pop("synthetic_game", None)
+        st.session_state["last_simulation_seed"] = int(seed)
+
+    if st.button(
+        "Simulate Game",
+        type="primary",
+        use_container_width=True,
+        key="run_synthetic_game"
+    ):
+
+        with st.spinner("Simulating football game..."):
+
+            engine = SimulationEngine(seed=int(seed))
+
+            st.session_state["synthetic_game"] = (
+                engine.simulate_game()
+            )
+
+    game = st.session_state.get("synthetic_game")
+
+    if game is None:
+        return
+
+    st.divider()
+
+    away_col, center_col, home_col = st.columns(
+        [2, 1, 2]
+    )
+
+    with away_col:
+        st.metric(game.away.team, game.away.score)
+
+    with center_col:
+        st.markdown("### FINAL")
+
+        if game.overtime:
+            st.caption("Overtime")
+
+    with home_col:
+        st.metric(game.home.team, game.home.score)
+
+    st.divider()
+
+    passing_tab, rushing_tab, receiving_tab, totals_tab = (
+        st.tabs([
+            "Passing",
+            "Rushing",
+            "Receiving",
+            "Team Totals"
+        ])
+    )
+
+    categories = [
+        (
+            passing_tab,
+            "passing_attempts",
+            {
+                "name": "Player",
+                "completions": "CMP",
+                "passing_attempts": "ATT",
+                "passing_yards": "YDS",
+                "passing_tds": "TD",
+                "interceptions": "INT"
+            }
+        ),
+        (
+            rushing_tab,
+            "carries",
+            {
+                "name": "Player",
+                "carries": "CAR",
+                "rushing_yards": "YDS",
+                "rushing_tds": "TD"
+            }
+        ),
+        (
+            receiving_tab,
+            "targets",
+            {
+                "name": "Player",
+                "receptions": "REC",
+                "targets": "TGT",
+                "receiving_yards": "YDS",
+                "receiving_tds": "TD"
+            }
+        )
+    ]
+
+    for tab, activity_field, columns in categories:
+
+        with tab:
+
+            left, right = st.columns(2)
+
+            for container, team in [
+                (left, game.away),
+                (right, game.home)
+            ]:
+
+                with container:
+
+                    st.markdown(f"#### {team.team}")
+
+                    rows = [
+                        {
+                            label: getattr(player, field)
+                            for field, label in columns.items()
+                        }
+                        for player in team.players
+                        if getattr(player, activity_field) > 0
+                    ]
+
+                    st.dataframe(
+                        pd.DataFrame(
+                            rows,
+                            columns=list(columns.values())
+                        ),
+                        hide_index=True,
+                        use_container_width=True
+                    )
+
+    with totals_tab:
+
+        away_totals = StatisticsAccumulator.team_totals(
+            game.away
+        )
+
+        home_totals = StatisticsAccumulator.team_totals(
+            game.home
+        )
+
+        metrics = {
+            "passing_yards": "Passing Yards",
+            "rushing_yards": "Rushing Yards",
+            "total_offensive_yards": "Total Yards",
+            "passing_tds": "Passing TDs",
+            "rushing_tds": "Rushing TDs",
+            "turnovers": "Turnovers",
+            "punts": "Punts",
+            "score": "Final Score"
+        }
+
+        comparison = pd.DataFrame([
+            {
+                "Statistic": label,
+                game.away.team: away_totals[field],
+                game.home.team: home_totals[field]
+            }
+            for field, label in metrics.items()
+        ])
+
+        st.dataframe(
+            comparison,
+            hide_index=True,
+            use_container_width=True
+        )
+
+    with st.expander("Full Text Box Score"):
+        st.code(
+            format_box_score(game),
+            language=None
+        )
+
+    st.subheader("Export Results")
+
+    export_left, export_right = st.columns(2)
+
+    with export_left:
+        st.download_button(
+            "Download Box Score",
+            data=format_box_score(game),
+            file_name="synthetic_box_score.txt",
+            mime="text/plain"
+        )
+
+    with export_right:
+        st.download_button(
+            "Download JSON",
+            data=box_score_to_json(game),
+            file_name="synthetic_box_score.json",
+            mime="application/json"
+        )
+
+
+
+def render_simulation_lab():
+    st.title("Simulation Lab")
+    
     st.divider()
 
     with get_connection() as conn:
@@ -334,37 +538,24 @@ def render_simulation_lab():
     st.divider()
 
     left, right = st.columns(2)
-
     with left:
+        st.caption("AWAY")
+        st.header(game["away_team"])
+    with right:
         st.caption("HOME")
         st.header(game["home_team"])
 
-    with right:
-        st.caption("AWAY")
-        st.header(game["away_team"])
-
-    st.caption(
-        f"Season {season} | Week {week} | "
-        f"{game['gameday']}"
-    )
-
-    completed = (
-        pd.notna(game["home_score"])
-        and pd.notna(game["away_score"])
-    )
-
+    st.caption(f"Season {season} | Week {week} | {game['gameday']}")
+    completed = pd.notna(game["home_score"]) and pd.notna(game["away_score"])
     if completed:
         render_box_score(game)
     else:
-        st.info(
-            "Upcoming matchup. Historical box score "
-            "will become available after the game "
-            "and database synchronization."
-        )
+        st.info("Upcoming matchup. Historical box score will become available after the game and database synchronization.")
 
     st.divider()
+    with st.expander("Educational Football Simulator"):
+        st.caption("This simulator operates independently of the selected NFL matchup.")
+        render_synthetic_game()
+    st.divider()
+    st.caption("Simulation Lab V0.2.1 | Historical Research | Data: nflverse")
 
-    st.caption(
-        "Simulation Lab V0.2.1 | "
-        "Historical Research | Data: nflverse"
-    )
