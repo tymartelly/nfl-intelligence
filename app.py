@@ -478,7 +478,13 @@ elif page == "Player Statistics":
     st.title("NFL Player Statistics")
     st.caption(f"{season} Regular Season")
 
-    positions = get_positions(season)
+    available_positions = get_positions(season)
+
+    positions = [
+        position
+        for position in ["QB", "RB", "WR", "TE"]
+        if position in available_positions
+    ]
 
     if not positions:
         st.warning("No player statistics available.")
@@ -487,7 +493,7 @@ elif page == "Player Statistics":
 
         position = st.selectbox(
             "Select Position",
-            sorted(positions),
+            positions,
             key=f"position_selector_{season}"
         )
 
