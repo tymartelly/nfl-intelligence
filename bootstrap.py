@@ -10,13 +10,14 @@ from sync_statistics import sync_statistics
 from sync_players import sync_players
 from clean_historical import clean_historical
 from validate_data import validate_data
-
+from sync_rosters import sync_rosters
 
 REQUIRED_TABLES = {
     "teams",
     "schedules",
     "team_stats",
     "player_stats",
+    "rosters",
     "data_registry"
 }
 
@@ -62,13 +63,10 @@ def bootstrap_database():
     initialize_database()
 
     sync_data()
-
     sync_statistics()
-
     sync_players()
-
+    sync_rosters()
     clean_historical()
-
     validate_data()
 
     if not database_ready():

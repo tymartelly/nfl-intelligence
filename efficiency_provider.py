@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from database import get_connection
 import nflreadpy as nfl
 import polars as pl
-
+import streamlit as st
 
 HISTORICAL_SEASON = 2026
 
@@ -21,6 +21,9 @@ def get_completed_game_ids() -> list[str]:
         """, [HISTORICAL_SEASON]).fetchall()
 
     return [row[0] for row in rows]
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
 def load_historical_plays() -> pl.DataFrame:
     """Load recorded regular-season offensive plays."""
 

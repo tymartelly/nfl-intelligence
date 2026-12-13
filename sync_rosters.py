@@ -33,7 +33,21 @@ def sync_rosters():
 
     if missing:
         raise ValueError(f"Missing columns: {missing}")
+    if not rosters["season"].eq(CURRENT_SEASON).all():
+        raise ValueError("Roster season mismatch.")
 
+    if rosters["full_name"].isna().any():
+        raise ValueError("Missing player names.")
+
+    if rosters["team"].isna().any():
+        raise ValueError("Missing team identifiers.")
+
+    identified = rosters.dropna(subset=["gsis_id"])
+
+    if identified.duplicated(
+        subset=["gsis_id", "team"]
+    ).any():
+        raise ValueError("Duplicate roster records.")
     save_table("rosters", rosters)
 
     print(f"Roster records: {len(rosters):,}")

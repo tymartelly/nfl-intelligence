@@ -41,7 +41,14 @@ st.set_page_config(
     layout="wide"
 )
 from roster_stats import get_player_bio
-REQUIRED_TABLES = {"teams", "schedules", "team_stats", "player_stats", "data_registry"}
+REQUIRED_TABLES = {
+    "teams",
+    "schedules",
+    "team_stats",
+    "player_stats",
+    "rosters",
+    "data_registry"
+}
 from efficiency_dashboard import render_efficiency_dashboard
 
 @st.cache_resource
@@ -779,7 +786,7 @@ elif page == "Historical Games":
 elif page == "Data Quality Center":
 
     render_quality_dashboard()
-    
+
 elif page == "NFL Game Efficiency":
     render_efficiency_dashboard()
 

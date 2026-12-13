@@ -2,7 +2,7 @@
 import logging
 from datetime import datetime
 from pathlib import Path
-
+from sync_rosters import sync_rosters
 import nflreadpy as nfl
 from data_quality import clean_player_statistics
 from database import (
@@ -85,7 +85,9 @@ def sync_all():
             players
         )
 
+        logging.info("Downloading roster records")
 
+        sync_rosters()
         elapsed = datetime.now() - start
 
         logging.info("Synchronization successful")
