@@ -4,35 +4,48 @@ import nflreadpy as nfl
 import polars as pl
 import streamlit as st
 from data_freshness import record_dataset_freshness
+from team_aliases import normalize_team
 
 HISTORICAL_SEASON = 2026
 PBP_RETRIEVAL_TIMESTAMP = None
+TEAM_ALIASES = {
+    "SD": "LAC",
+    "OAK": "LV",
+    "STL": "LA",
+    "LAR": "LA",
+    "WSH": "WAS",
+}
 
-def get_completed_game_ids() -> list[str]:
-    """Retrieve recorded completed regular-season game IDs."""
+
+def get_completed_games() -> dict[str, tuple[str, str]]:
+    """Return normalized team pairs for completed regular-season games."""
 
     with get_connection() as conn:
         rows = conn.execute("""
-            SELECT DISTINCT game_id
+            SELECT DISTINCT game_id, home_team, away_team
             FROM schedules
             WHERE season = ?
               AND game_type = 'REG'
               AND home_score IS NOT NULL
               AND away_score IS NOT NULL
-              AND CAST(gameday AS DATE) < CURRENT_DATE
         """, [HISTORICAL_SEASON]).fetchall()
 
-    return [row[0] for row in rows]
+    return {
+        game_id: (
+            normalize_team(home_team),
+            normalize_team(away_team),
+        )
+        for game_id, home_team, away_team
+        in rows
+    }
+
+def get_completed_game_ids() -> list[str]:
+    """Retrieve recorded completed regular-season game IDs."""
+    return list(get_completed_games())
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
-def load_historical_plays() -> pl.DataFrame:
-    """Load recorded regular-season offensive plays."""
-    global PBP_RETRIEVAL_TIMESTAMP
-
-    data = nfl.load_pbp(
-        seasons=[HISTORICAL_SEASON]
-    )
+def prepare_historical_plays(data: pl.DataFrame) -> pl.DataFrame:
+    """Validate and restrict PBP records to completed regular-season games."""
 
     required_columns = {
         "season",
@@ -47,30 +60,78 @@ def load_historical_plays() -> pl.DataFrame:
         "epa",
         "success",
     }
-
     missing = required_columns - set(data.columns)
-
     if missing:
         raise ValueError(
             f"Missing required columns: {missing}"
         )
+
+    if data["play_id"].null_count():
+        raise ValueError("Missing play identifiers.")
+
+    duplicate_count = (
+        data.select(["game_id", "play_id"])
+        .is_duplicated()
+        .sum()
+    )
+    if duplicate_count:
+        raise ValueError("Duplicate play identifiers detected.")
 
     plays = data.filter(
         (pl.col("season_type") == "REG")
         & pl.col("play_type").is_in(["pass", "run"])
         & pl.col("posteam").is_not_null()
         & pl.col("defteam").is_not_null()
-    ).select(sorted(required_columns))
-    completed_games = get_completed_game_ids()
+    )
 
+    completed_games = get_completed_games()
     if not completed_games:
         raise ValueError("No completed games found.")
 
     plays = plays.filter(
-        pl.col("game_id").is_in(completed_games)
+        pl.col("game_id").is_in(list(completed_games))
     )
+
     if plays.is_empty():
         raise ValueError("No eligible plays found.")
+
+    normalized = plays.with_columns([
+        pl.col("posteam").replace(TEAM_ALIASES),
+        pl.col("defteam").replace(TEAM_ALIASES),
+    ])
+
+    valid_game_rows = []
+    for game_id in completed_games:
+        home_team, away_team = completed_games[game_id]
+        valid_game_rows.append(
+            normalized.filter(
+                (pl.col("game_id") == game_id)
+                & pl.col("posteam").is_in([home_team, away_team])
+                & pl.col("defteam").is_in([home_team, away_team])
+                & (pl.col("posteam") != pl.col("defteam"))
+            )
+        )
+
+    if valid_game_rows:
+        normalized = pl.concat(valid_game_rows)
+    else:
+        normalized = normalized.head(0)
+
+    if normalized.is_empty():
+        raise ValueError("No valid team-identified plays found.")
+
+    return normalized.select(sorted(required_columns))
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def load_historical_plays() -> pl.DataFrame:
+    """Load recorded regular-season offensive plays."""
+    global PBP_RETRIEVAL_TIMESTAMP
+
+    data = nfl.load_pbp(
+        seasons=[HISTORICAL_SEASON]
+    )
+    plays = prepare_historical_plays(data)
 
     PBP_RETRIEVAL_TIMESTAMP = datetime.now(timezone.utc).isoformat()
     record_dataset_freshness(

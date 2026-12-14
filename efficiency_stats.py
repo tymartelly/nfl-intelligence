@@ -18,14 +18,20 @@ def get_completed_game_statistics(game_id: str) -> pl.DataFrame:
         )
 
     return (
-        game.group_by(["posteam", "defteam"])
+        game.group_by("posteam")
         .agg([
+            pl.col("defteam").first().alias("defteam"),
             pl.len().alias("total_plays"),
             pl.col("yards_gained").sum().alias("total_yards"),
             pl.col("yards_gained").mean().round(2).alias("yards_per_play"),
             pl.col("epa").sum().round(3).alias("total_epa"),
             pl.col("epa").mean().round(3).alias("epa_per_play"),
-            (pl.col("success").mean() * 100).round(2).alias("success_rate"),
+            (
+                pl.col("success")
+                .filter(pl.col("success").is_in([0.0, 1.0]))
+                .mean()
+                * 100
+            ).round(2).alias("success_rate"),
         ])
         .sort("posteam")
     )
@@ -74,7 +80,12 @@ def get_completed_game_breakdown(
             .round(3)
             .alias("epa_per_play"),
 
-            (pl.col("success").mean() * 100)
+            (
+                pl.col("success")
+                .filter(pl.col("success").is_in([0.0, 1.0]))
+                .mean()
+                * 100
+            )
             .round(2)
             .alias("success_rate"),
         ])
@@ -105,7 +116,12 @@ def get_league_averages() -> pl.DataFrame:
             .round(4)
             .alias("epa_per_play"),
 
-            (pl.col("success").mean() * 100)
+            (
+                pl.col("success")
+                .filter(pl.col("success").is_in([0.0, 1.0]))
+                .mean()
+                * 100
+            )
             .round(2)
             .alias("success_rate"),
         ])

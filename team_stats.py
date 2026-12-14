@@ -1,13 +1,14 @@
 
 from database import get_connection
+from team_aliases import normalized_team_sql
 
 
 def get_team_statistics(season):
     with get_connection() as conn:
-        return conn.execute("""
+        return conn.execute(f"""
             WITH team_games AS (
                 SELECT
-                    home_team AS team,
+                    {normalized_team_sql("home_team")} AS team,
                     home_score AS points_for,
                     away_score AS points_against
                 FROM schedules
@@ -19,7 +20,7 @@ def get_team_statistics(season):
                 UNION ALL
 
                 SELECT
-                    away_team AS team,
+                    {normalized_team_sql("away_team")} AS team,
                     away_score AS points_for,
                     home_score AS points_against
                 FROM schedules
