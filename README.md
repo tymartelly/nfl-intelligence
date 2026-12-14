@@ -85,3 +85,22 @@ It is not affiliated with the National Football League.
   combinations are excluded or rejected. A source table may still
   contain missing or unavailable values; the application does not
   fabricate them.
+
+## Educational simulation assumptions
+
+- The football simulation uses fictional teams and synthetic players.
+  It is independent of NFL matchups, betting markets, and forecasts.
+- Each regulation quarter is 15 minutes. A tied fourth quarter starts
+  one simplified 10-minute overtime period.
+- Play generation is reproducible for a non-negative integer seed.
+- Passing, rushing, turnovers, punts, field goals, touchdowns, extra
+  points, safeties, and clock updates are synthetic educational
+  abstractions, not calibrated NFL projections.
+- Official passing attempts exclude sacks. Sacks count as dropbacks
+  but not passing attempts and do not reduce quarterback gross passing
+  yards. Sack yards lost are negative for player accounting and are
+  reported as a positive lost-yards value. Net team passing yards equal
+  gross passing yards minus sack yards lost; receiving yards remain
+  the sum of yards on completed passes.
+- The simulator does not model all real-game situations or official
+  overtime rules, and it does not fabricate unavailable statistics.

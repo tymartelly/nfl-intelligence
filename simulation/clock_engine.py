@@ -12,6 +12,10 @@ class ClockEngine:
         away_score: int,
         home_score: int
     ) -> str:
+        if away_score < 0 or home_score < 0:
+            raise ValueError("Scores cannot be negative.")
+        if self.state.seconds_remaining < 0:
+            raise ValueError("Clock cannot be negative.")
 
         if self.state.seconds_remaining > 0:
             return "CONTINUE"

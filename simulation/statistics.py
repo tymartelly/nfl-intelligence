@@ -34,9 +34,13 @@ class StatisticsAccumulator:
     ) -> None:
 
         if play.sacked:
+            quarterback.dropbacks += 1
+            quarterback.sacks_taken += 1
+            quarterback.sack_yards += play.yards
             return
 
         quarterback.passing_attempts += 1
+        quarterback.dropbacks += 1
         receiver.targets += 1
 
         if play.intercepted:
@@ -47,6 +51,7 @@ class StatisticsAccumulator:
 
             quarterback.completions += 1
             quarterback.passing_yards += play.yards
+            quarterback.gross_passing_yards += play.yards
 
             receiver.receptions += 1
             receiver.receiving_yards += play.yards
@@ -76,8 +81,10 @@ class StatisticsAccumulator:
 
         fields = [
             "passing_attempts",
+            "dropbacks",
             "completions",
             "passing_yards",
+            "gross_passing_yards",
             "passing_tds",
             "interceptions",
             "carries",
@@ -97,13 +104,30 @@ class StatisticsAccumulator:
             for field in fields
         }
 
+        totals["net_passing_yards"] = (
+            totals["gross_passing_yards"]
+            + sum(
+                player.sack_yards
+                for player in players
+            )
+        )
+        totals["sack_yards_lost"] = sum(
+            -player.sack_yards
+            for player in players
+        )
         totals["total_offensive_yards"] = (
-            totals["passing_yards"]
+            totals["net_passing_yards"]
             + totals["rushing_yards"]
         )
 
         totals["score"] = team.score
         totals["turnovers"] = team.turnovers
         totals["punts"] = team.punts
+        totals["sacks_taken"] = sum(
+            player.sacks_taken for player in players
+        )
+        totals["sack_yards"] = sum(
+            player.sack_yards for player in players
+        )
 
         return totals

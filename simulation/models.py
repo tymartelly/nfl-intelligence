@@ -9,8 +9,10 @@ class PlayerBoxScore:
     position: str
 
     passing_attempts: int = 0
+    dropbacks: int = 0
     completions: int = 0
     passing_yards: int = 0
+    gross_passing_yards: int = 0
     passing_tds: int = 0
     interceptions: int = 0
 
@@ -22,6 +24,9 @@ class PlayerBoxScore:
     receptions: int = 0
     receiving_yards: int = 0
     receiving_tds: int = 0
+
+    sacks_taken: int = 0
+    sack_yards: int = 0
 
 
 @dataclass

@@ -23,6 +23,10 @@ class PlayEngine:
     """Generate reproducible synthetic football plays."""
 
     def __init__(self, seed: int = 42):
+        if isinstance(seed, bool) or not isinstance(seed, int):
+            raise TypeError("seed must be an integer.")
+        if seed < 0:
+            raise ValueError("seed cannot be negative.")
         self.rng = Random(seed)
 
     def simulate_pass(self) -> PlayResult:
