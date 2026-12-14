@@ -22,6 +22,20 @@ def initialize_database():
                 updated_at TIMESTAMP
             )
         """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS dataset_freshness (
+                dataset_name VARCHAR PRIMARY KEY,
+                retrieved_at VARCHAR,
+                provider_updated_at VARCHAR,
+                workflow_status VARCHAR,
+                latest_season INTEGER,
+                latest_week INTEGER,
+                row_count BIGINT,
+                classification VARCHAR,
+                checked_at VARCHAR,
+                details VARCHAR
+            )
+        """)
 
 
 def save_table(table_name, dataframe):

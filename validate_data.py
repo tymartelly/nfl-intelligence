@@ -5,6 +5,7 @@ from pathlib import Path
 
 from database import get_connection
 from team_aliases import normalized_team_sql
+from data_freshness import get_dataset_freshness
 BASE_DIR = Path(__file__).resolve().parent
 
 REPORT_DIR = BASE_DIR / "reports"
@@ -338,6 +339,7 @@ def validate_data():
         "season_coverage": coverage.to_dict("records"),
         "player_coverage": players.to_dict("records"),
         "data_registry": registry.to_dict("records"),
+        "dataset_freshness": get_dataset_freshness(),
         "quarantine_files": [
             file.name for file in quarantine_files
         ]

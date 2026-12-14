@@ -11,6 +11,7 @@ from database import (
     update_season_statistics,
     database_status
 )
+from data_freshness import record_dataset_freshness
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -52,6 +53,13 @@ def sync_all():
             CURRENT_SEASON,
             schedules
         )
+        record_dataset_freshness(
+            "schedules",
+            datetime.now().astimezone().isoformat(),
+            latest_season=CURRENT_SEASON,
+            latest_week=int(schedules["week"].max()),
+            row_count=len(schedules),
+        )
 
         logging.info("Downloading team statistics")
 
@@ -64,6 +72,13 @@ def sync_all():
             "team_stats",
             CURRENT_SEASON,
             teams
+        )
+        record_dataset_freshness(
+            "team_stats",
+            datetime.now().astimezone().isoformat(),
+            latest_season=CURRENT_SEASON,
+            latest_week=int(teams["week"].max()),
+            row_count=len(teams),
         )
 
         
@@ -83,6 +98,13 @@ def sync_all():
             "player_stats",
             CURRENT_SEASON,
             players
+        )
+        record_dataset_freshness(
+            "player_stats",
+            datetime.now().astimezone().isoformat(),
+            latest_season=CURRENT_SEASON,
+            latest_week=int(players["week"].max()),
+            row_count=len(players),
         )
 
         logging.info("Downloading roster records")

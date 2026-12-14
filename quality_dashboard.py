@@ -7,6 +7,11 @@ import streamlit as st
 import plotly.express as px
 
 from validate_data import validate_data
+from data_freshness import (
+    FRESHNESS_CRITERIA,
+    get_dataset_freshness,
+    refresh_dataset_freshness,
+)
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -232,6 +237,43 @@ def render_quality_dashboard():
             "Registry timestamps reflect the last "
             "recorded database update. They do not "
             "guarantee source data freshness."
+        )
+
+        st.subheader("nflverse Source Freshness")
+
+        if st.button("Refresh Source Status"):
+            try:
+                refresh_dataset_freshness()
+                st.rerun()
+            except Exception as error:
+                st.error(f"Unable to verify source status: {error}")
+
+        freshness = get_dataset_freshness()
+
+        if freshness:
+            st.dataframe(
+                pd.DataFrame(freshness),
+                hide_index=True,
+                width="stretch",
+                alt="nflverse dataset freshness and workflow status",
+            )
+        else:
+            st.warning(
+                "No source freshness metadata available."
+            )
+
+        st.caption(
+            "Official nflverse automation status: "
+            "https://github.com/nflverse/nflverse-data/actions"
+        )
+
+        st.caption(
+            "Classification criteria: "
+            + " | ".join(
+                f"{name}: {description}"
+                for name, description
+                in FRESHNESS_CRITERIA.items()
+            )
         )
 
     with tab4:

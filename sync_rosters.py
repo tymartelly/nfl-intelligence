@@ -5,6 +5,8 @@ from database import (
     save_table,
     database_status
 )
+from data_freshness import record_dataset_freshness
+from datetime import datetime
 
 CURRENT_SEASON = 2026
 
@@ -49,6 +51,13 @@ def sync_rosters():
     ).any():
         raise ValueError("Duplicate roster records.")
     save_table("rosters", rosters)
+    record_dataset_freshness(
+        "rosters",
+        datetime.now().astimezone().isoformat(),
+        latest_season=CURRENT_SEASON,
+        latest_week=None,
+        row_count=len(rosters),
+    )
 
     print(f"Roster records: {len(rosters):,}")
     print("Synchronization successful.")

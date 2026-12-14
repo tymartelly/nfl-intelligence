@@ -3,8 +3,10 @@ from database import get_connection
 import nflreadpy as nfl
 import polars as pl
 import streamlit as st
+from data_freshness import record_dataset_freshness
 
 HISTORICAL_SEASON = 2026
+PBP_RETRIEVAL_TIMESTAMP = None
 
 def get_completed_game_ids() -> list[str]:
     """Retrieve recorded completed regular-season game IDs."""
@@ -26,6 +28,7 @@ def get_completed_game_ids() -> list[str]:
 @st.cache_data(ttl=3600, show_spinner=False)
 def load_historical_plays() -> pl.DataFrame:
     """Load recorded regular-season offensive plays."""
+    global PBP_RETRIEVAL_TIMESTAMP
 
     data = nfl.load_pbp(
         seasons=[HISTORICAL_SEASON]
@@ -69,6 +72,14 @@ def load_historical_plays() -> pl.DataFrame:
     if plays.is_empty():
         raise ValueError("No eligible plays found.")
 
+    PBP_RETRIEVAL_TIMESTAMP = datetime.now(timezone.utc).isoformat()
+    record_dataset_freshness(
+        "play_by_play",
+        PBP_RETRIEVAL_TIMESTAMP,
+        latest_season=int(plays["season"].max()),
+        latest_week=int(plays["week"].max()),
+        row_count=plays.height,
+    )
     return plays
 
 
@@ -85,7 +96,7 @@ def get_data_summary() -> dict:
         "defensive_teams": plays["defteam"].n_unique(),
         "missing_epa": plays["epa"].null_count(),
         "missing_success": plays["success"].null_count(),
-        "loaded_at": datetime.now(timezone.utc).isoformat(),
+        "loaded_at": PBP_RETRIEVAL_TIMESTAMP,
         "source": "nflverse",
     }
 
