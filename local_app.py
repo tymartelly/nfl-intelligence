@@ -37,9 +37,21 @@ from data_loader import load_seasons
 from quality_dashboard import render_quality_dashboard
 from database import DB_PATH, get_read_connection
 st.set_page_config(
-    page_title="Sports Intelligence",
+    page_title="PropTheory",
     page_icon=":material/sports:",
     layout="wide"
+)
+# PropTheory palette: Midnight Black, Emerald Green accents, Platinum White text.
+st.markdown(
+    """
+    <style>
+    .stApp, [data-testid="stHeader"] { background-color: #080D17; color: #F8FAFC; }
+    [data-testid="stSidebar"] { background-color: #0F172A; }
+    h1, h2, h3, label, p, span { color: #F8FAFC; }
+    .stCaption, [data-testid="stCaptionContainer"] { color: #34D399 !important; }
+    </style>
+    """,
+    unsafe_allow_html=True,
 )
 from roster_stats import get_player_bio
 REQUIRED_TABLES = {
