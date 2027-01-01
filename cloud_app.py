@@ -14,6 +14,20 @@ st.set_page_config(
     layout="wide"
 )
 
+# PropTheory palette applied only to the public site; config.toml (shared with the local app) is unchanged.
+st.markdown(
+    """
+    <style>
+    .stApp, [data-testid="stHeader"] { background-color: #080D17; color: #F8FAFC; }
+    [data-testid="stSidebar"] { background-color: #0F172A; }
+    h1, h2, h3, label, p, span { color: #F8FAFC; }
+    .stCaption, [data-testid="stCaptionContainer"] { color: #34D399 !important; }
+    [data-testid="stRadio"] [aria-checked="true"] + div { color: #34D399; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
 st.title("PropTheory")
 st.caption("The Science Behind the Line.")
 

@@ -87,9 +87,13 @@ def revision(sport):
     from pathlib import Path
 
     if sport == "NFL":
-        from database import CURRENT_DB_PATH
-        stat = Path(CURRENT_DB_PATH).stat()
-        return f"{stat.st_size}:{stat.st_mtime_ns}"
+        from player_dashboard_games import load_dashboard_games
+        from top_picks.nfl_fingerprints import (
+            game_fingerprints,
+            revision_from_fingerprints,
+        )
+        games = load_dashboard_games(2026, "Upcoming Matchups")
+        return revision_from_fingerprints(game_fingerprints(games))
 
     paths = [
         Path("data/nba/reports/nba13_working_database.json"),

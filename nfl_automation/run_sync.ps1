@@ -170,7 +170,17 @@ try {
         }
     }
 
-    Invoke-StatisticalRefresh
+    # A failed statistical rebuild must not skip the projection publish.
+    # The snapshot is revision-gated, so it always matches the live DB it read.
+    $StatisticalFailure = $null
+
+    try {
+        Invoke-StatisticalRefresh
+    }
+    catch {
+        $StatisticalFailure = $_
+        Write-Warning "Statistical refresh failed: $_"
+    }
 
     # Shared NFL projection refresh
     Write-Host "Refreshing saved NFL projections..."
@@ -187,6 +197,10 @@ try {
 
     if ($ArchiveBefore -ne $ArchiveAfter) {
         throw "Protected archive changed."
+    }
+
+    if ($StatisticalFailure) {
+        throw $StatisticalFailure
     }
 
     Write-Host "PASS: NFL $Mode synchronization"

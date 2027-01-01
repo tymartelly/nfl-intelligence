@@ -1,5 +1,5 @@
 
-import argparse, math
+import argparse, math, hashlib, json
 from datetime import datetime, timezone
 from pathlib import Path
 import pandas as pd
@@ -119,16 +119,34 @@ def enable_nfl_performance_cache():
     atexit.register(report)
 
 
+def _previous_nfl():
+    path=Path('data/top_picks/shared/nfl.json')
+    if not path.exists(): return None
+    return json.loads(path.read_text(encoding='utf-8-sig'))
+
 def nfl():
-    source_revision = revision('NFL')
-    enable_nfl_performance_cache()
     from player_dashboard_games import load_dashboard_games
     from player_dashboard_players import load_dashboard_players
     from player_dashboard_outputs import _contextual_estimate
-    values,records={},[]
-    counts={'attempted':0,'unavailable':0}
+    from top_picks.nfl_fingerprints import game_fingerprints, revision_from_fingerprints
+    enable_nfl_performance_cache()
     games=load_dashboard_games(2026,'Upcoming Matchups')
+    fingerprints=game_fingerprints(games)
+    source_revision=revision_from_fingerprints(fingerprints)
+    # Only games whose fingerprint was recorded after computation are reusable.
+    previous=_previous_nfl() or {}
+    previous_fingerprints=previous.get('counts',{}).get('game_fingerprints',{})
+    reusable={gid for gid,fp in fingerprints.items() if previous_fingerprints.get(gid)==fp}
+    values,records={},[]
+    done={}
+    counts={'attempted':0,'unavailable':0,'games_reused':len(reusable),'games_recomputed':0,'game_fingerprints':done}
+    if reusable:
+        prefixes=tuple(gid+'|' for gid in reusable)
+        values.update({k:v for k,v in previous['values'].items() if k.startswith(prefixes)})
+        records.extend(r for r in previous['records'] if str(r['game_id']) in reusable)
+        done.update({gid:fingerprints[gid] for gid in reusable})
     for g in games.to_dict('records'):
+        if str(g['game_id']) in reusable: continue
         print('NFL game:',g['game_id'],flush=True)
         for pos,targets in ROUTES.items():
             players=load_dashboard_players(2026,g,pos,'Upcoming Matchups')
@@ -143,6 +161,8 @@ def nfl():
                     if r: records.append(r)
                     else: counts['unavailable']+=1
                     if counts['attempted']%25==0: print('NFL attempts:',counts['attempted'],'published candidates:',len(records),flush=True)
+        done[str(g['game_id'])]=fingerprints[str(g['game_id'])]
+        counts['games_recomputed']+=1
         # NFL incremental publication
         publish(
             'NFL', source_revision,
@@ -196,6 +216,16 @@ def nba():
                 if r: records.append(r)
     return values,records,counts
 
+def _content_digest(values,records):
+    stable=[{k:v for k,v in r.items() if k!='captured_at'} for r in records]
+    return hashlib.sha256(json.dumps([values,stable],sort_keys=True,default=str).encode()).hexdigest()
+
+def _unchanged(sport,rev,values,records):
+    path=Path('data/top_picks/shared')/(sport.lower()+'.json')
+    if not path.exists(): return False
+    old=json.loads(path.read_text(encoding='utf-8-sig'))
+    return old.get('revision')==rev and old.get('complete') is True and _content_digest(old['values'],old['records'])==_content_digest(values,records)
+
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('sport',choices=['NFL','NBA']);parser.add_argument('--force',action='store_true');args=parser.parse_args()
     sport=args.sport; rev=revision(sport)
@@ -203,6 +233,8 @@ def main():
         print(sport,'shared snapshot already current');return
     values,records,counts=(nfl if sport=='NFL' else nba)()
     if len({(r['game_id'],r['player_id'],r['target']) for r in records})!=len(records): raise RuntimeError('Duplicate projection keys')
+    if _unchanged(sport,rev,values,records):
+        print(sport,'projection content unchanged; snapshot not rewritten',flush=True);return
     publish(sport,rev,values,records,counts)
     print(sport,'PUBLISHED',len(records),'numeric projections',counts,flush=True)
 if __name__=='__main__': main()
