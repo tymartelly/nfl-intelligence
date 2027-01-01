@@ -97,9 +97,21 @@ Tests: `.venv\Scripts\python.exe -m pytest -q`.
 
 - Set the entry point to `app.py`.
 - Use Python 3.11 or newer.
+- `app.py` installs the latest manually published data release before starting
+  the existing website.
+- To publish the latest local data, run
+  `.venv\Scripts\python.exe -m public_data.publish`. The command exports only
+  the 2026 NFL and 2026-27 NBA seasons, preserves existing prediction records,
+  and stops if their saved snapshots are incomplete or do not match verified
+  source revisions.
+- To publish the recovered Week 17 NFL snapshot without rebuilding statistics
+  or predictions, use the same command with `--frozen-week16`. It reuses the
+  checksum-verified filtered databases, restores the original prediction
+  timestamps, installs the matching verified NFL inputs, and labels NFL
+  statistical coverage through Week 16.
 - Keep `.streamlit/secrets.toml`, databases, logs, reports, and backups out
   of Git.
-- Provide network access to nflverse data during bootstrap or synchronization.
+- Provide outbound access to GitHub Releases for deployment bootstrap.
 - Do not treat the educational simulation or historical efficiency pages as
   forecasts, betting tools, or wagering recommendations.
 

@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -347,6 +350,13 @@ def render_top_picks(loader=cached_picks):
     st.caption(
         "Combined NFL and NBA statistical projections"
     )
+
+    freshness_path = Path("data/top_picks/shared/nfl_freshness.json")
+    if freshness_path.exists():
+        freshness = json.loads(
+            freshness_path.read_text(encoding="utf-8-sig")
+        )
+        st.warning(freshness["notice"])
 
     st.warning(
         "Experimental research projections. "

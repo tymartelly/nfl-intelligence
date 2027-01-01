@@ -12,14 +12,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 import duckdb
 
@@ -36,6 +39,86 @@ from public_data.common import (
 EXPORT_DIR = ROOT / "data" / "public_export"
 MAX_RELEASE_ASSET_BYTES = 2 * 1024**3
 MAX_CLOUD_STORAGE_BYTES = 50 * 1024**3
+FROZEN_NFL_EXPORT = "20dbb1d:cloud_serving/nfl.json"
+FROZEN_NFL_EXPORT_SHA256 = (
+    "a38e850e0bb315dc38a621c9d097fbc8f2264222224a22da58cef8244dafcefb"
+)
+FROZEN_NFL_REVISION = (
+    "bd3e8b6bba3c95ba26d8ff440bd6f02117a04aa722e9b9ed467d35f6ad693df2"
+)
+FROZEN_NFL_REPORT_PATH = (
+    ROOT
+    / "data"
+    / "current"
+    / "feature_rebuilds"
+    / "step7"
+    / "runs"
+    / "20270101T031513299492Z"
+    / "report.json"
+)
+LATEST_NFL_REPORT_PATH = (
+    ROOT
+    / "data"
+    / "current"
+    / "feature_rebuilds"
+    / "step7"
+    / "latest_refresh_verification.json"
+)
+FROZEN_NFL_SOURCE_RUNS = {
+    "20270101_030100_135014": {
+        "report": ROOT
+        / "data"
+        / "source_verification"
+        / "20270101_030100_135014"
+        / "staged_source_verification.json",
+        "files": {
+            "rosters.csv": ROOT
+            / "data"
+            / "source_verification"
+            / "20270101_030100_135014"
+            / "staged"
+            / "rosters.csv",
+            "depth_charts.csv": ROOT
+            / "data"
+            / "source_verification"
+            / "20270101_030100_135014"
+            / "staged"
+            / "depth_charts.csv",
+        },
+    },
+    "20261231_163023_333428": {
+        "report": ROOT
+        / "data"
+        / "source_verification"
+        / "20261231_163023_333428"
+        / "staged_source_verification.json",
+        "files": {
+            "injuries.csv": ROOT
+            / "data"
+            / "source_verification"
+            / "20261231_163023_333428"
+            / "staged"
+            / "injuries.csv",
+        },
+    },
+}
+FROZEN_NFL_RUNTIME_FILES = {
+    "nfl_rosters_source_report.json": FROZEN_NFL_SOURCE_RUNS[
+        "20270101_030100_135014"
+    ]["report"],
+    "nfl_rosters.csv": FROZEN_NFL_SOURCE_RUNS[
+        "20270101_030100_135014"
+    ]["files"]["rosters.csv"],
+    "nfl_depth_charts.csv": FROZEN_NFL_SOURCE_RUNS[
+        "20270101_030100_135014"
+    ]["files"]["depth_charts.csv"],
+    "nfl_injuries_source_report.json": FROZEN_NFL_SOURCE_RUNS[
+        "20261231_163023_333428"
+    ]["report"],
+    "nfl_injuries.csv": FROZEN_NFL_SOURCE_RUNS[
+        "20261231_163023_333428"
+    ]["files"]["injuries.csv"],
+}
 NBA_PREVIEW_PATH = ROOT / "data" / "nba" / "reports" / "nba13_preview_latest.json"
 NBA_PREVIEW_ASSETS = {
     "candidates": ("nba_preview_candidates.csv", "candidates.csv"),
@@ -258,7 +341,7 @@ def _prediction_snapshot(
     return snapshot
 
 
-def _validate_local_sources() -> dict:
+def _validate_local_sources(validate_nfl_revision: bool = True) -> dict:
     for name, source in SOURCES.items():
         if not source.exists():
             raise FileNotFoundError(f"Missing source for {name}: {source}")
@@ -359,7 +442,17 @@ def _validate_local_sources() -> dict:
 
     from top_picks.projection_store import revision
 
-    _prediction_snapshot(SOURCES["nfl.json"], "NFL", revision("NFL"))
+    nfl_snapshot = _read_json(SOURCES["nfl.json"])
+    expected_nfl_revision = (
+        revision("NFL")
+        if validate_nfl_revision
+        else nfl_snapshot.get("revision")
+    )
+    _prediction_snapshot(
+        SOURCES["nfl.json"],
+        "NFL",
+        expected_nfl_revision,
+    )
     nba_revision = hashlib.sha256(
         NBA_POINTER.read_bytes() + NBA_PREVIEW_PATH.read_bytes()
     ).hexdigest()
@@ -375,6 +468,419 @@ def _validate_local_sources() -> dict:
         "reports": reports,
         "static_reports": static_reports,
     }
+
+
+def _frozen_nfl_snapshot_payload(
+    original_snapshot: dict,
+    local_snapshot: dict,
+) -> dict:
+    if original_snapshot.get("sport") != "NFL":
+        raise RuntimeError("Recovered NFL export has an unexpected sport value.")
+    if original_snapshot.get("complete") is not True:
+        raise RuntimeError("Recovered NFL export is incomplete.")
+    if (
+        original_snapshot.get("published_at") != local_snapshot.get("published_at")
+        or original_snapshot.get("records") != local_snapshot.get("records")
+    ):
+        raise RuntimeError(
+            "Recovered NFL predictions differ from the saved local snapshot."
+        )
+    if not isinstance(local_snapshot.get("values"), dict):
+        raise RuntimeError("Saved NFL prediction values are invalid.")
+
+    frozen_snapshot = dict(original_snapshot)
+    frozen_snapshot["revision"] = FROZEN_NFL_REVISION
+    frozen_snapshot["values"] = local_snapshot["values"]
+    return frozen_snapshot
+
+
+def _copy_frozen_source_runs(staging_root: Path) -> None:
+    for run_id, run in FROZEN_NFL_SOURCE_RUNS.items():
+        target = staging_root / run_id
+        staged = target / "staged"
+        staged.mkdir(parents=True)
+        shutil.copyfile(run["report"], target / "staged_source_verification.json")
+        for filename, source in run["files"].items():
+            try:
+                os.link(source, staged / filename)
+            except OSError:
+                shutil.copyfile(source, staged / filename)
+
+
+def _frozen_nfl_original() -> tuple[dict, dict]:
+    raw_snapshot = subprocess.check_output(
+        ["git", "show", FROZEN_NFL_EXPORT],
+        cwd=ROOT,
+    )
+    if hashlib.sha256(raw_snapshot).hexdigest() != FROZEN_NFL_EXPORT_SHA256:
+        raise RuntimeError("Committed NFL prediction export checksum mismatch.")
+    original_snapshot = json.loads(raw_snapshot)
+    local_snapshot = _read_json(SOURCES["nfl.json"])
+
+    if not original_snapshot.get("records"):
+        raise RuntimeError("Recovered NFL prediction export has no records.")
+    captured_at = [
+        datetime.fromisoformat(record["captured_at"].replace("Z", "+00:00"))
+        for record in original_snapshot["records"]
+    ]
+    exported_at = datetime.fromisoformat(
+        original_snapshot["exported_at"].replace("Z", "+00:00")
+    )
+    if max(captured_at) > exported_at:
+        raise RuntimeError("NFL predictions were captured after their export time.")
+
+    return original_snapshot, local_snapshot
+
+
+def _verify_frozen_nfl_sources(original_snapshot: dict) -> dict:
+    report = _read_json(FROZEN_NFL_REPORT_PATH)
+    verified = report["source_verification"]["verified"]
+    earliest_capture = min(
+        datetime.fromisoformat(record["captured_at"].replace("Z", "+00:00"))
+        for record in original_snapshot["records"]
+    )
+    expected_hashes = {}
+    for name in ("rosters", "depth_charts", "injuries"):
+        item = verified[name]
+        source = FROZEN_NFL_SOURCE_RUNS[
+            "20270101_030100_135014"
+            if name in ("rosters", "depth_charts")
+            else "20261231_163023_333428"
+        ]["files"][f"{name}.csv"]
+        if sha256(source).lower() != item["sha256"].lower():
+            raise RuntimeError(f"Frozen NFL {name} source hash mismatch.")
+        retrieved = datetime.fromisoformat(
+            item["retrieved_at_utc"].replace("Z", "+00:00")
+        )
+        if retrieved > earliest_capture:
+            raise RuntimeError(
+                f"Frozen NFL {name} source postdates the saved predictions."
+            )
+        expected_hashes[name] = item["sha256"]
+    return expected_hashes
+
+
+def _compute_frozen_nfl_revision(original_snapshot: dict) -> str:
+    from player_dashboard_games import load_dashboard_games
+    from player_dashboard_players import load_upcoming_sources
+    from top_picks import nfl_fingerprints
+
+    games = load_dashboard_games(
+        2026,
+        "Upcoming Matchups",
+        database_path=EXPORT_DIR / "nfl_current.duckdb",
+    )
+    saved_games = {
+        str(record["game_id"]) for record in original_snapshot["records"]
+    }
+    available_games = {str(game_id) for game_id in games["game_id"]}
+    if not saved_games.issubset(available_games):
+        raise RuntimeError(
+            "The frozen NFL prediction games are missing from the exported schedule."
+        )
+    if games.empty:
+        raise RuntimeError("The exported NFL schedule has no upcoming games.")
+
+    with tempfile.TemporaryDirectory(prefix="nfl-frozen-inputs-") as temp_name:
+        staging_root = Path(temp_name)
+        _copy_frozen_source_runs(staging_root)
+        frames, provenance, as_of = load_upcoming_sources(
+            2026,
+            games.iloc[0]["cutoff_utc"],
+            staging_root=staging_root,
+        )
+        expected = _read_json(FROZEN_NFL_REPORT_PATH)[
+            "source_verification"
+        ]["verified"]
+        for name in ("rosters", "depth_charts", "injuries"):
+            if provenance[name]["content_sha256"] != expected[name]["sha256"]:
+                raise RuntimeError(
+                    f"Frozen NFL {name} input does not match the verified report."
+                )
+
+        with (
+            patch.object(
+                nfl_fingerprints,
+                "REFRESH_REPORT",
+                FROZEN_NFL_REPORT_PATH,
+            ),
+            patch.object(
+                nfl_fingerprints,
+                "load_upcoming_sources",
+                lambda season, cutoff: (frames, provenance, as_of),
+            ),
+        ):
+            fingerprints = nfl_fingerprints.game_fingerprints(games)
+            revision = nfl_fingerprints.revision_from_fingerprints(fingerprints)
+
+    if revision != FROZEN_NFL_REVISION:
+        raise RuntimeError(
+            "The recovered Week-16 NFL inputs no longer produce the verified "
+            "frozen prediction revision."
+        )
+    return revision
+
+
+def _verify_frozen_nfl_database() -> None:
+    from nfl_automation.statistical_checkpoint import statistical_state
+
+    frozen_report = _read_json(FROZEN_NFL_REPORT_PATH)
+    current_report = _read_json(LATEST_NFL_REPORT_PATH)
+    frozen = frozen_report["statistical_changes"]["statistics"]
+    current = current_report["statistical_changes"]["statistics"]
+    package = statistical_state(EXPORT_DIR / "nfl_current.duckdb")
+
+    if (
+        frozen_report.get("status") != "CURRENT_STATISTICS_VERIFIED"
+        or frozen["latest_completed_week"] != 16
+        or frozen["completed_games"] != 240
+    ):
+        raise RuntimeError("The recovered Week-16 report is not the expected snapshot.")
+    if (
+        current_report.get("status") != "REBUILD_REQUIRED"
+        or current["latest_completed_week"] != 17
+        or current["completed_games"] != 241
+    ):
+        raise RuntimeError(
+            "Current NFL freshness changed; refusing to publish a mislabeled snapshot."
+        )
+    if package != current:
+        raise RuntimeError(
+            "The existing filtered NFL database does not match the latest "
+            "read-only statistical verification."
+        )
+    for table in (
+        "player_stats",
+        "team_stats",
+        "prediction_pbp_archive",
+        "prediction_pbp_supplement",
+    ):
+        if frozen["fingerprints"][table] != package["fingerprints"][table]:
+            raise RuntimeError(
+                f"Filtered NFL {table} differs from the frozen verified inputs."
+            )
+    if frozen["feature_coverage"] != package["feature_coverage"]:
+        raise RuntimeError(
+            "Filtered NFL feature coverage differs from the frozen report."
+        )
+
+
+def _verified_existing_assets() -> tuple[dict, dict]:
+    previous = previous_manifest()
+    if previous is None:
+        raise RuntimeError("No existing verified public data package to reuse.")
+    expected_seasons = {
+        sport: list(seasons) for sport, seasons in SEASONS.items()
+    }
+    if previous.get("seasons") != expected_seasons:
+        raise RuntimeError("Existing public package has unexpected seasons.")
+
+    entries = {
+        name: dict(entry)
+        for name, entry in previous.get("assets", {}).items()
+    }
+    for name, entry in entries.items():
+        path = EXPORT_DIR / name
+        if not path.is_file():
+            raise FileNotFoundError(f"Existing public asset is missing: {path}")
+        if path.stat().st_size != entry.get("size"):
+            raise RuntimeError(f"Existing public asset size mismatch: {name}")
+        if sha256(path).lower() != entry.get("sha256", "").lower():
+            raise RuntimeError(f"Existing public asset checksum mismatch: {name}")
+
+    for name, season in (
+        ("nfl_intelligence.duckdb", "2026"),
+        ("nfl_current.duckdb", "2026"),
+        ("nba_working.duckdb", "2026-27"),
+    ):
+        if entries[name].get("stats", {}).get("seasons") != [season]:
+            raise RuntimeError(
+                f"Existing {name} is not filtered to the authorized season."
+            )
+    return entries, previous
+
+
+def _update_existing_nba_assets(sources: dict, entries: dict) -> None:
+    nba_database = EXPORT_DIR / "nba_working.duckdb"
+    expected_digest = entries["nba_working.duckdb"].get("content_digest")
+    with tempfile.TemporaryDirectory(
+        prefix="nba-filter-check-",
+        dir=EXPORT_DIR,
+    ) as temp_name:
+        filtered = Path(temp_name) / "nba_working.duckdb"
+        filtered_copy(sources["nba_db"], filtered, SEASONS["NBA"])
+        if content_digest(filtered) != expected_digest:
+            raise RuntimeError(
+                "Existing filtered NBA database does not match the active "
+                "working-database pointer."
+            )
+
+    public_core_manifest = dict(sources["core_manifest"])
+    public_core_manifest["datasets"] = [
+        {
+            **sources["schedule_entry"],
+            "path": ASSET_TARGETS["nba_core_schedule.json"],
+        }
+    ]
+    core_manifest_path = EXPORT_DIR / "nba_core_manifest.json"
+    core_manifest_path.write_text(
+        json.dumps(public_core_manifest, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    shutil.copyfile(
+        sources["schedule_path"],
+        EXPORT_DIR / "nba_core_schedule.json",
+    )
+
+    public_pointer = dict(sources["pointer"])
+    public_pointer["database"] = ASSET_TARGETS["nba_working.duckdb"]
+    public_pointer["database_sha256"] = sha256(nba_database)
+    public_pointer["core_manifest"] = ASSET_TARGETS["nba_core_manifest.json"]
+    public_pointer["core_manifest_sha256"] = sha256(core_manifest_path)
+    for field in ("protected_source", "protected_source_sha256"):
+        public_pointer.pop(field, None)
+    (EXPORT_DIR / "nba13_working_database.json").write_text(
+        json.dumps(public_pointer, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    public_preview = dict(sources["preview"])
+    public_preview["directory"] = (
+        "data/nba/reports/prospective_preview/current"
+    )
+    public_preview["database_sha256"] = public_pointer["database_sha256"]
+    (EXPORT_DIR / "nba13_preview_latest.json").write_text(
+        json.dumps(public_preview, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    for name, kind in (
+        ("nba_core_manifest.json", "snapshot-pointer"),
+        ("nba_core_schedule.json", "snapshot"),
+        ("nba13_working_database.json", "filtered-pointer"),
+        ("nba13_preview_latest.json", "snapshot-pointer"),
+    ):
+        entries[name] = {"kind": kind}
+
+
+def build_frozen_week16_assets() -> dict:
+    """Reuse the verified filtered package with frozen Week-16 NFL inputs."""
+
+    sources = _validate_local_sources(validate_nfl_revision=False)
+    entries, _ = _verified_existing_assets()
+    _verify_frozen_nfl_database()
+    frozen_report = _read_json(FROZEN_NFL_REPORT_PATH)
+    latest_report = _read_json(LATEST_NFL_REPORT_PATH)
+    original_snapshot, local_snapshot = _frozen_nfl_original()
+    _verify_frozen_nfl_sources(original_snapshot)
+    revision = _compute_frozen_nfl_revision(original_snapshot)
+
+    exported_nba = _read_json(EXPORT_DIR / "nba.json")
+    local_nba = _read_json(SOURCES["nba.json"])
+    if (
+        exported_nba.get("records") != local_nba.get("records")
+        or exported_nba.get("published_at") != local_nba.get("published_at")
+    ):
+        raise RuntimeError(
+            "Existing NBA prediction export differs from the saved local snapshot."
+        )
+    _update_existing_nba_assets(sources, entries)
+
+    frozen_snapshot = _frozen_nfl_snapshot_payload(
+        original_snapshot,
+        local_snapshot,
+    )
+    frozen_snapshot["revision"] = revision
+    (EXPORT_DIR / "nfl.json").write_text(
+        json.dumps(frozen_snapshot, separators=(",", ":")),
+        encoding="utf-8",
+    )
+    entries["nfl.json"] = {"kind": "frozen-snapshot"}
+
+    notice = (
+        "Frozen NFL Week 17 projections: the saved export was published "
+        "2027-01-01 05:55 UTC. It uses roster/depth-chart snapshots from "
+        "2027-01-01 03:01 UTC and injuries from 2026-12-31 16:30 UTC. "
+        "Statistical inputs were last verified through Week 16 "
+        "(240 completed games) at 2027-01-01 03:15 UTC. A later schedule "
+        "check found 241 completed games; player, team, and play-by-play "
+        "statistics are unchanged, but dependent feature tables still end "
+        "at Week 16. These saved predictions are reused, not regenerated."
+    )
+    freshness = {
+        "season": 2026,
+        "status": "FROZEN_WEEK16",
+        "latest_completed_week_at_verification": 16,
+        "completed_games_at_verification": 240,
+        "verified_at_utc": frozen_report["started_at_utc"],
+        "rosters_retrieved_at_utc": frozen_report["source_verification"][
+            "verified"
+        ]["rosters"]["retrieved_at_utc"],
+        "depth_charts_retrieved_at_utc": frozen_report["source_verification"][
+            "verified"
+        ]["depth_charts"]["retrieved_at_utc"],
+        "injuries_retrieved_at_utc": frozen_report["source_verification"][
+            "verified"
+        ]["injuries"]["retrieved_at_utc"],
+        "later_schedule_week": latest_report["statistical_changes"][
+            "statistics"
+        ]["latest_completed_week"],
+        "later_completed_games": latest_report["statistical_changes"][
+            "statistics"
+        ]["completed_games"],
+        "prediction_published_at": original_snapshot["published_at"],
+        "prediction_exported_at": original_snapshot["exported_at"],
+        "prediction_revision": revision,
+        "notice": notice,
+    }
+    (EXPORT_DIR / "nfl_freshness.json").write_text(
+        json.dumps(freshness, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    entries["nfl_freshness.json"] = {"kind": "freshness"}
+
+    frozen_report["status"] = "FROZEN_WEEK16_SNAPSHOT"
+    frozen_report["reason"] = notice
+    frozen_report["deployment"] = {
+        "revision": revision,
+        "prediction_published_at": original_snapshot["published_at"],
+        "prediction_exported_at": original_snapshot["exported_at"],
+    }
+    (EXPORT_DIR / "nfl_refresh_verification.json").write_text(
+        json.dumps(frozen_report, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    entries["nfl_refresh_verification.json"] = {
+        "kind": "frozen-verification"
+    }
+
+    for name, source in FROZEN_NFL_RUNTIME_FILES.items():
+        shutil.copyfile(source, EXPORT_DIR / name)
+        entries[name] = {"kind": "frozen-source"}
+
+    _prediction_snapshot(
+        EXPORT_DIR / "nfl.json",
+        "NFL",
+        revision,
+    )
+    for name, entry in entries.items():
+        path = EXPORT_DIR / name
+        if "sha256" not in entry:
+            entry["size"] = path.stat().st_size
+            entry["sha256"] = sha256(path)
+        if path.stat().st_size > MAX_RELEASE_ASSET_BYTES:
+            raise RuntimeError(
+                f"{name} exceeds the 2 GiB GitHub release asset limit."
+            )
+    total_bytes = sum((EXPORT_DIR / name).stat().st_size for name in entries)
+    if total_bytes > MAX_CLOUD_STORAGE_BYTES:
+        raise RuntimeError(
+            "Filtered public assets exceed Streamlit Community Cloud's 50 GiB "
+            "storage limit."
+        )
+    freshness_path = ROOT / ASSET_TARGETS["nfl_freshness.json"]
+    freshness_path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(EXPORT_DIR / "nfl_freshness.json", freshness_path)
+    return entries
 
 
 def build_assets() -> dict:
@@ -619,8 +1125,12 @@ def upload(names: list[str], entries: dict) -> None:
         print(f"uploaded {name} ({path.stat().st_size} bytes)")
 
 
-def main(force: bool = False) -> int:
-    entries = build_assets()
+def main(force: bool = False, frozen_week16: bool = False) -> int:
+    entries = (
+        build_frozen_week16_assets()
+        if frozen_week16
+        else build_assets()
+    )
     previous = previous_manifest()
     changed = sorted(entries) if force else changed_assets(entries, previous)
     if not force:
@@ -643,4 +1153,9 @@ def main(force: bool = False) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(force="--force" in sys.argv))
+    sys.exit(
+        main(
+            force="--force" in sys.argv,
+            frozen_week16="--frozen-week16" in sys.argv,
+        )
+    )

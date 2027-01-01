@@ -1,12 +1,15 @@
 import hashlib
 import json
+from pathlib import Path
 
 import duckdb
 import pytest
 
 import public_data.bootstrap as bootstrap
+from public_data.common import ASSET_TARGETS
 from public_data.publish import (
     _prediction_snapshot,
+    _frozen_nfl_snapshot_payload,
     content_digest,
     filtered_copy,
 )
@@ -82,6 +85,56 @@ def test_prediction_snapshot_rejects_incomplete_export(tmp_path):
 
     with pytest.raises(RuntimeError, match="incomplete"):
         _prediction_snapshot(path, "NFL", "current")
+
+
+def test_frozen_nfl_snapshot_preserves_original_predictions_and_timestamps():
+    records = [{"game_id": "game-1", "projection": 21.5}]
+    original = {
+        "sport": "NFL",
+        "complete": True,
+        "published_at": "2027-01-01T05:55:24.629616+00:00",
+        "exported_at": "2027-01-01T05:55:36.516662+00:00",
+        "records": records,
+    }
+    values = {"saved-pick": {"projection": 21.5}}
+    local = {
+        **original,
+        "revision": "rebased",
+        "values": values,
+    }
+
+    frozen = _frozen_nfl_snapshot_payload(original, local)
+
+    assert frozen["records"] == records
+    assert frozen["published_at"] == original["published_at"]
+    assert frozen["exported_at"] == original["exported_at"]
+    assert frozen["revision"]
+    assert frozen["values"] == values
+
+
+def test_frozen_nfl_snapshot_rejects_changed_prediction_records():
+    original = {
+        "sport": "NFL",
+        "complete": True,
+        "published_at": "2027-01-01T05:55:24.629616+00:00",
+        "records": [{"game_id": "game-1", "projection": 21.5}],
+    }
+    local = {
+        **original,
+        "records": [{"game_id": "game-1", "projection": 22.0}],
+        "values": {},
+    }
+
+    with pytest.raises(RuntimeError, match="differ"):
+        _frozen_nfl_snapshot_payload(original, local)
+
+
+def test_published_nba_core_manifest_matches_ingestion_discovery_pattern():
+    manifest_path = ASSET_TARGETS["nba_core_manifest.json"]
+
+    assert manifest_path.startswith("data/nba/manifests/")
+    assert Path(manifest_path).name.startswith("core_")
+    assert Path(manifest_path).suffix == ".json"
 
 
 def test_public_bootstrap_rebases_saved_nba_snapshot_without_changing_records(
