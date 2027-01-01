@@ -359,7 +359,7 @@ def test_public_bootstrap_fetch_is_safe_for_concurrent_writes(
     assert destination.read_bytes() == payload
 
 
-def test_public_bootstrap_concurrent_installs_use_isolated_staging_files(
+def test_public_bootstrap_concurrent_installs_are_serialized(
     tmp_path,
     monkeypatch,
 ):
@@ -374,23 +374,17 @@ def test_public_bootstrap_concurrent_installs_use_isolated_staging_files(
         },
     }
     manifest_bytes = json.dumps(manifest).encode("utf-8")
-    download_barrier = threading.Barrier(2)
-    hash_barrier = threading.Barrier(2)
-    real_sha256 = bootstrap._sha256
+    downloaded = []
+    download_lock = threading.Lock()
 
     def fake_fetch(name, destination):
         destination.parent.mkdir(parents=True, exist_ok=True)
+        with download_lock:
+            downloaded.append(name)
         if name == "manifest.json":
             destination.write_bytes(manifest_bytes)
             return
-        download_barrier.wait(timeout=5)
         destination.write_bytes(payload)
-
-    def synchronized_sha256(path):
-        result = real_sha256(path)
-        if path.name.endswith(".download"):
-            hash_barrier.wait(timeout=5)
-        return result
 
     monkeypatch.setattr(bootstrap, "_should_run", lambda: True)
     monkeypatch.setattr(bootstrap, "ROOT", root)
@@ -406,7 +400,6 @@ def test_public_bootstrap_concurrent_installs_use_isolated_staging_files(
         root / "data" / "public_cache" / "installed.json",
     )
     monkeypatch.setattr(bootstrap, "_fetch", fake_fetch)
-    monkeypatch.setattr(bootstrap, "_sha256", synchronized_sha256)
     monkeypatch.setattr(bootstrap, "_rewrite_pointer", lambda: None)
     monkeypatch.setattr(bootstrap, "_rebase_nba_snapshot", lambda: None)
 
@@ -418,8 +411,12 @@ def test_public_bootstrap_concurrent_installs_use_isolated_staging_files(
             )
         )
 
-    assert results == [True, True]
+    assert results.count(True) == 1
+    assert results.count(False) == 1
+    assert downloaded.count("manifest.json") == 2
+    assert downloaded.count("asset.bin") == 1
     assert target_path.read_bytes() == payload
+    assert not list(target_path.parent.glob(".*.download"))
 
 
 def test_publish_restores_previous_manifest_when_upload_fails(

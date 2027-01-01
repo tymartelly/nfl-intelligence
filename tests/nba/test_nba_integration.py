@@ -17,7 +17,16 @@ from nba.database import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-APP_PATH = ROOT / "app.py"
+NBA_APP_SCRIPT = """
+import streamlit as st
+
+from nba.app import render_nba
+
+if "nba_navigation" not in st.session_state:
+    st.session_state["nba_navigation"] = "Dashboard"
+
+render_nba()
+"""
 
 
 def test_nba_season():
@@ -87,37 +96,53 @@ def test_nba_read_only_connection():
             )
 
 
-def launch_nba():
-    app = AppTest.from_file(
-        str(APP_PATH),
+def disable_projection_persistence(monkeypatch):
+    from top_picks import projection_store
+
+    monkeypatch.setattr(
+        projection_store,
+        "save_projection",
+        lambda **_kwargs: None,
+    )
+
+
+def launch_nba(monkeypatch):
+    disable_projection_persistence(monkeypatch)
+
+    app = AppTest.from_string(
+        NBA_APP_SCRIPT,
         default_timeout=60,
     ).run()
 
     assert not app.exception
-
-    app.sidebar.selectbox(
-        key="selected_sport"
-    ).set_value("NBA").run()
-
-    assert not app.exception
-
     return app
 
 
-def test_default_sport_is_nfl():
+def test_main_nba_route_keeps_player_predictions_default(monkeypatch):
+    disable_projection_persistence(monkeypatch)
+
     app = AppTest.from_file(
-        str(APP_PATH),
+        str(ROOT / "local_app.py"),
         default_timeout=60,
     ).run()
 
     assert not app.exception
-    assert app.sidebar.selectbox(
-        key="selected_sport"
-    ).value == "NFL"
+    assert app.sidebar.radio(
+        key="unified_sports_navigation"
+    ).value == "Dashboard"
+
+    app.sidebar.radio(
+        key="unified_sports_navigation"
+    ).set_value("NBA Player Predictions").run()
+
+    assert not app.exception
+    assert app.sidebar.radio(
+        key="nba_navigation"
+    ).value == "Player Predictions"
 
 
-def test_nba_dashboard():
-    app = launch_nba()
+def test_nba_dashboard(monkeypatch):
+    app = launch_nba(monkeypatch)
 
     assert app.sidebar.radio(
         key="nba_navigation"
@@ -127,8 +152,8 @@ def test_nba_dashboard():
 
 
 @pytest.mark.parametrize("page", NBA_PAGES)
-def test_nba_navigation(page):
-    app = launch_nba()
+def test_nba_navigation(page, monkeypatch):
+    app = launch_nba(monkeypatch)
 
     app.sidebar.radio(
         key="nba_navigation"
@@ -138,9 +163,9 @@ def test_nba_navigation(page):
     assert not app.error
 
 
-def test_nba_prediction_selectors():
+def test_nba_prediction_selectors(monkeypatch):
 
-    app = launch_nba()
+    app = launch_nba(monkeypatch)
 
     app.sidebar.radio(
         key="nba_navigation"
@@ -153,18 +178,14 @@ def test_nba_prediction_selectors():
         key="nba_unified_season"
     ).value == NBA_SEASON
 
-    assert app.selectbox(
-        key="nba_unified_week"
-    ).options
-
-    assert list(app.radio(
-        key="nba_unified_position"
-    ).options) == list(NBA_POSITIONS) + ["UNRESOLVED"]
-
     assert any(
         widget.label == "Matchup"
         for widget in app.selectbox
     )
+
+    assert list(app.radio(
+        key="nba_unified_position_v2"
+    ).options) == ["ALL"] + list(NBA_POSITIONS)
 
     assert not any(
         widget.label == "Prediction mode"
@@ -176,36 +197,19 @@ def test_nba_prediction_selectors():
         for widget in app.selectbox
     )
 
-    targets = [
-        widget for widget in app.selectbox
-        if widget.key == "nba_unified_target"
+    assert list(app.selectbox(
+        key="nba_stat_category"
+    ).options) == [
+        "Points", "Assists", "Rebounds",
+        "Points + Rebounds + Assists",
+        "Three-Pointers Made", "Steals", "Blocks",
+        "Double-Double", "Triple-Double",
     ]
 
-    if targets:
-        assert list(targets[0].options) == list(
-            NBA_TARGETS.values()
-        )
-    else:
-        assert app.info
 
+def test_nba_unified_prediction_layout(monkeypatch):
 
-def test_switch_back_to_nfl():
-    app = launch_nba()
-
-    app.sidebar.selectbox(
-        key="selected_sport"
-    ).set_value("NFL").run()
-
-    assert not app.exception
-    assert app.sidebar.radio(
-        key="app_navigation"
-    ).value == "Games"
-
-
-
-def test_nba_unified_prediction_layout():
-
-    app = launch_nba()
+    app = launch_nba(monkeypatch)
 
     app.sidebar.radio(
         key="nba_navigation"
@@ -218,8 +222,8 @@ def test_nba_unified_prediction_layout():
         widget.label for widget in app.selectbox
     ]
 
-    assert labels.index("Season") < labels.index("Week")
-    assert labels.index("Week") < labels.index("Matchup")
+    assert labels.index("Season") < labels.index("Matchup")
+    assert "Statistical Prediction" in labels
 
     assert not any(
         "threshold" in label.lower()

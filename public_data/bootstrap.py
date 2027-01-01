@@ -6,6 +6,7 @@ never touches the protected local databases on the laptop.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -22,6 +23,7 @@ MARKER = ROOT / "data" / "public_cache" / "installed.json"
 NBA_TARGET = ROOT / ASSET_TARGETS["nba_working.duckdb"]
 NBA_POINTER = ROOT / ASSET_TARGETS["nba13_working_database.json"]
 _REPLACE_LOCK = threading.Lock()
+_BOOTSTRAP_LOCK = threading.Lock()
 
 
 def _should_run() -> bool:
@@ -31,6 +33,26 @@ def _should_run() -> bool:
 def _replace(source: Path, destination: Path) -> None:
     with _REPLACE_LOCK:
         source.replace(destination)
+
+
+@contextmanager
+def _installation_lock():
+    with _BOOTSTRAP_LOCK:
+        if os.name == "nt":
+            yield
+            return
+
+        import fcntl
+
+        lock_path = MARKER.with_name(".bootstrap.lock")
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+
+        with lock_path.open("a+b") as lock_file:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
 def _fetch(name: str, dest: Path) -> None:
@@ -114,6 +136,11 @@ def ensure_public_data() -> bool:
     if not _should_run():
         return False
 
+    with _installation_lock():
+        return _install_public_data()
+
+
+def _install_public_data() -> bool:
     manifest_path = ROOT / "data" / "public_cache" / MANIFEST_NAME
     _fetch(MANIFEST_NAME, manifest_path)
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
