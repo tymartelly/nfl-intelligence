@@ -8,7 +8,12 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from nba.config import NBA_DATA_DIR, NBA_SEASON
+from nba.config import (
+    NBA_DATA_DIR,
+    NBA_SEASON,
+    resolve_portable_path,
+    resolve_report_paths,
+)
 
 REPORTS = NBA_DATA_DIR / "reports"
 
@@ -27,10 +32,10 @@ LABELS = {
 
 def load_preview():
 
-    report = json.loads(
+    report = resolve_report_paths(json.loads(
         (REPORTS / "nba13_preview_latest.json")
         .read_text(encoding="utf-8")
-    )
+    ))
 
     assert report["season"] == NBA_SEASON
 
@@ -38,7 +43,7 @@ def load_preview():
         "PROSPECTIVE_RESEARCH_PREVIEW_READY"
     )
 
-    directory = Path(report["directory"])
+    directory = resolve_portable_path(report["directory"])
 
     candidates = pd.read_csv(
         directory / "candidates.csv",

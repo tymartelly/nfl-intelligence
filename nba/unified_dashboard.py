@@ -14,6 +14,9 @@ from nba.config import (
     NBA_DATA_DIR,
     NBA_SEASON,
     NBA_POSITIONS,
+    resolve_portable_path,
+    resolve_report_paths,
+    resolve_active_database,
 )
 
 from nba.prediction_dashboard import (
@@ -234,9 +237,9 @@ def render_defensive_context(feature, target):
 
 
 def read_report(name):
-    return json.loads(
+    return resolve_report_paths(json.loads(
         (REPORTS / name).read_text(encoding="utf-8")
-    )
+    ))
 
 
 def _schedule_frame_from_payload(response_text):
@@ -293,7 +296,7 @@ def load_schedule(manifest_path, expected_hash):
         and item["status"] == "PASS"
     )
 
-    path = Path(entry["path"])
+    path = resolve_portable_path(entry["path"])
 
     assert fingerprint(path) == entry["sha256"].upper()
 
@@ -683,7 +686,7 @@ def render_unified_predictions():
             snapshot_path.read_text(encoding="utf-8")
         )
 
-        database = Path(snapshot["database"])
+        database, _ = resolve_active_database()
 
         with duckdb.connect(
             str(database), read_only=True
@@ -983,7 +986,8 @@ def render_unified_predictions():
         try:
 
             projection_path = (
-                Path(report["directory"]) / "projections.csv"
+                resolve_portable_path(report["directory"])
+                / "projections.csv"
             )
 
             assert fingerprint(projection_path) == (

@@ -15,6 +15,7 @@ from nba.models.joint_probability import (
     JointProbabilityEngine,
     COMPONENTS,
 )
+from nba.config import resolve_portable_path, resolve_report_paths
 
 REPORTS = Path("data/nba/reports")
 
@@ -62,11 +63,11 @@ def load_calibration():
             < metrics["original_v1"][metric]
         )
 
-    frozen = read_json(
+    frozen = resolve_report_paths(read_json(
         REPORTS / "interval_calibration_latest.json"
-    )
+    ))
 
-    directory = Path(frozen["output_directory"])
+    directory = resolve_portable_path(frozen["output_directory"])
 
     config_path = (
         directory / "calibration_configuration.json"

@@ -10,6 +10,8 @@ from pathlib import Path
 from nba.config import (
     NBA_DATA_DIR, NBA_SEASON,
     NBA_POSITIONS, NBA_TARGETS,
+    resolve_report_paths,
+    resolve_portable_path,
 )
 
 from nba.models.joint_probability import (
@@ -31,9 +33,9 @@ POSITIONS = list(NBA_POSITIONS)
 
 def read_report(name):
 
-    return json.loads(
+    return resolve_report_paths(json.loads(
         (REPORTS / name).read_text(encoding="utf-8")
-    )
+    ))
 
 
 def fingerprint(path):
@@ -65,11 +67,11 @@ def load_dashboard_data(version):
         "JOINT_PROBABILITY_ENGINE_EVALUATED"
     )
 
-    probability_root = Path(
+    probability_root = resolve_portable_path(
         probability["output_directory"]
     )
 
-    research_root = Path(
+    research_root = resolve_portable_path(
         research["output_directory"]
     )
 
@@ -87,7 +89,7 @@ def load_dashboard_data(version):
     )
 
     projections = pd.read_csv(
-        Path(unified["output_directory"])
+        resolve_portable_path(unified["output_directory"])
         / "unified_holdout_projections.csv",
         dtype={"game_id": str},
     )
@@ -674,7 +676,7 @@ def render_historical_performance():
 
     st.dataframe(
         pd.read_csv(
-            Path(holdout["output_directory"])
+            resolve_portable_path(holdout["output_directory"])
             / "holdout_comparison.csv"
         ),
         hide_index=True,
@@ -685,7 +687,7 @@ def render_historical_performance():
 
     st.dataframe(
         pd.read_csv(
-            Path(unified["output_directory"])
+            resolve_portable_path(unified["output_directory"])
             / "unified_holdout_metrics.csv"
         ),
         hide_index=True,

@@ -68,17 +68,12 @@ def load_nfl_history():
 
 
 def load_nba_history():
+    from nba.config import resolve_active_database
     from nba.research_dashboard import team_directory
 
-    report = json.loads(
-        Path(
-            "data/nba/reports/nba13_working_database.json"
-        ).read_text(encoding="utf-8-sig")
-    )
+    database, _ = resolve_active_database()
 
-    with duckdb.connect(
-        str(report["database"]), read_only=True
-    ) as conn:
+    with duckdb.connect(str(database), read_only=True) as conn:
 
         history = conn.execute('''
             SELECT

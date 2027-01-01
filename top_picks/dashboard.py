@@ -12,6 +12,8 @@ LABELS = {
     "three_pointers": "Three-Pointers Made",
 }
 
+ROOT = Path(__file__).resolve().parents[1]
+
 
 def label(target):
     return LABELS.get(
@@ -20,8 +22,73 @@ def label(target):
     )
 
 
+def _pick_input_signature(root=None):
+    from nba.config import resolve_portable_path
+
+    base = Path(root) if root is not None else ROOT
+    inputs = [
+        base / "data" / "top_picks" / "shared" / "nfl.json",
+        base / "data" / "top_picks" / "shared" / "nba.json",
+        base / "data" / "nba" / "reports"
+        / "nba13_working_database.json",
+        base / "data" / "nba" / "reports"
+        / "nba13_preview_latest.json",
+        base / "data" / "top_picks" / "existing_projections",
+    ]
+
+    pointer = inputs[2]
+    if pointer.is_file():
+        payload = json.loads(
+            pointer.read_text(encoding="utf-8-sig")
+        )
+        inputs.append(
+            resolve_portable_path(
+                payload["database"],
+                base_dir=base,
+            )
+        )
+
+    from database import CURRENT_DB_PATH
+
+    inputs.append(
+        resolve_portable_path(
+            CURRENT_DB_PATH,
+            base_dir=base,
+        )
+    )
+
+    signature = []
+    for path in inputs:
+        if path.is_dir():
+            files = sorted(path.glob("*.json"))
+            signature.append(
+                (
+                    str(path),
+                    tuple(
+                        (
+                            item.name,
+                            item.stat().st_size,
+                            item.stat().st_mtime_ns,
+                        )
+                        for item in files
+                    ),
+                )
+            )
+        else:
+            try:
+                stat = path.stat()
+            except FileNotFoundError:
+                signature.append((str(path), None))
+            else:
+                signature.append(
+                    (str(path), stat.st_size, stat.st_mtime_ns)
+                )
+
+    return tuple(signature)
+
+
 @st.cache_data(ttl=300, show_spinner=False)
-def cached_picks():
+def cached_picks(input_signature):
     return load_saved_picks()
 
 
@@ -150,7 +217,12 @@ def render_live_picks(loader=cached_picks):
     with st.spinner(
         "Loading completed projection snapshots..."
     ):
-        picks, warnings = loader()
+        if loader is cached_picks:
+            picks, warnings = loader(
+                _pick_input_signature()
+            )
+        else:
+            picks, warnings = loader()
 
     now = pd.Timestamp.now(tz="UTC")
 

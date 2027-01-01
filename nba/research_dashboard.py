@@ -6,7 +6,12 @@ import pandas as pd
 import streamlit as st
 
 from pathlib import Path
-from nba.config import NBA_DATA_DIR, NBA_SEASON
+from nba.config import (
+    NBA_DATA_DIR,
+    NBA_SEASON,
+    resolve_report_paths,
+    resolve_portable_path,
+)
 from nba.research.defensive_rankings import (
     defensive_rankings,
     positional_defense,
@@ -22,9 +27,9 @@ TARGETS = [
 
 
 def read_report(name):
-    return json.loads(
+    return resolve_report_paths(json.loads(
         (REPORTS / name).read_text(encoding="utf-8")
-    )
+    ))
 
 
 def fingerprint(path):
@@ -740,7 +745,7 @@ def render_data_quality():
     )
 
     coverage = pd.read_csv(
-        Path(research["output_directory"])
+        resolve_portable_path(research["output_directory"])
         / "feature_coverage.csv"
     )
 
