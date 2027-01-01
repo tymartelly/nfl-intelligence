@@ -1,4 +1,5 @@
 import duckdb
+import pandas as pd
 import polars as pl
 
 import database
@@ -8,7 +9,7 @@ from advanced_stats import (
     get_advanced_statistics,
     get_yards_allowed,
 )
-from player_stats import get_player_game_logs
+from player_stats import get_player_game_logs, get_player_season_stats
 from team_stats import get_team_statistics
 
 
@@ -150,9 +151,12 @@ def test_player_totals_exclude_incomplete_game(monkeypatch, tmp_path):
     create_verification_database(monkeypatch, tmp_path)
 
     logs = get_player_game_logs("qb1", 2026)
+    summary = get_player_season_stats("qb1", 2026)
 
     assert len(logs) == 1
     assert logs.iloc[0]["passing_yards"] == 250
+    assert pd.isna(logs.iloc[0]["def_tackles_for_loss"])
+    assert pd.isna(summary.iloc[0]["def_tackles_for_loss"])
 
 
 def test_efficiency_rejects_duplicate_and_missing_play_ids(monkeypatch):
@@ -177,6 +181,8 @@ def test_efficiency_rejects_duplicate_and_missing_play_ids(monkeypatch):
         "yards_gained": [10.0, 10.0],
         "epa": [0.1, 0.1],
         "success": [1.0, 1.0],
+        "qb_kneel": [False, False],
+        "qb_spike": [False, False],
     }
 
     import pytest

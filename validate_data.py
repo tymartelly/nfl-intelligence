@@ -58,6 +58,26 @@ CHECKS = [
         "FAIL"
     ),
     (
+        "Invalid schedule team identifiers",
+        f"""
+        SELECT s.game_id, s.home_team, s.away_team
+        FROM schedules s
+        WHERE NOT EXISTS (
+            SELECT 1
+            FROM teams t
+            WHERE {normalized_team_sql("t.team_abbr")}
+                = {normalized_team_sql("s.home_team")}
+        )
+           OR NOT EXISTS (
+            SELECT 1
+            FROM teams t
+            WHERE {normalized_team_sql("t.team_abbr")}
+                = {normalized_team_sql("s.away_team")}
+        )
+        """,
+        "FAIL"
+    ),
+    (
         "Missing team identifiers",
         """
         SELECT *
@@ -77,6 +97,30 @@ CHECKS = [
            OR player_id IS NULL
         """,
         "WARN"
+    ),
+    (
+        "Team statistics season or week mismatch",
+        """
+        SELECT ts.season, ts.week, ts.game_id, s.season AS schedule_season,
+               s.week AS schedule_week
+        FROM team_stats ts
+        JOIN schedules s ON ts.game_id = s.game_id
+        WHERE ts.season IS DISTINCT FROM s.season
+           OR ts.week IS DISTINCT FROM s.week
+        """,
+        "FAIL"
+    ),
+    (
+        "Player statistics season or week mismatch",
+        """
+        SELECT ps.season, ps.week, ps.game_id, s.season AS schedule_season,
+               s.week AS schedule_week
+        FROM player_stats ps
+        JOIN schedules s ON ps.game_id = s.game_id
+        WHERE ps.season IS DISTINCT FROM s.season
+           OR ps.week IS DISTINCT FROM s.week
+        """,
+        "FAIL"
     ),
     (
         "Invalid game scores",
@@ -160,8 +204,47 @@ CHECKS = [
         """
         SELECT game_id, team
         FROM team_stats
-        WHERE passing_yards IS NULL
-           OR rushing_yards IS NULL
+        WHERE season_type = 'REG'
+          AND (
+              passing_yards IS NULL
+              OR rushing_yards IS NULL
+              OR attempts IS NULL
+              OR carries IS NULL
+          )
+        """,
+        "WARN"
+    ),
+    (
+        "Team and player statistics reconciliation",
+        f"""
+        SELECT
+            t.game_id,
+            {normalized_team_sql("t.team")} AS team,
+            t.rushing_yards AS team_rushing_yards,
+            SUM(p.rushing_yards) AS player_rushing_yards,
+            t.passing_tds AS team_passing_tds,
+            SUM(p.passing_tds) AS player_passing_tds,
+            t.attempts AS team_attempts,
+            SUM(p.attempts) AS player_attempts
+        FROM team_stats t
+        JOIN schedules s ON t.game_id = s.game_id
+        LEFT JOIN player_stats p
+          ON p.game_id = t.game_id
+         AND {normalized_team_sql("p.team")} = {normalized_team_sql("t.team")}
+         AND p.season_type = 'REG'
+        WHERE t.season_type = 'REG'
+          AND s.game_type = 'REG'
+          AND s.home_score IS NOT NULL
+          AND s.away_score IS NOT NULL
+        GROUP BY
+            t.game_id,
+            {normalized_team_sql("t.team")},
+            t.rushing_yards,
+            t.passing_tds,
+            t.attempts
+        HAVING t.rushing_yards IS DISTINCT FROM SUM(p.rushing_yards)
+            OR t.passing_tds IS DISTINCT FROM SUM(p.passing_tds)
+            OR t.attempts IS DISTINCT FROM SUM(p.attempts)
         """,
         "WARN"
     ),
@@ -228,6 +311,12 @@ def validate_data():
                 results.append({
                     "check": name,
                     "status": status,
+                    "classification": (
+                        "CONFIRMED"
+                        if status == "PASS"
+                        else "MISSING" if status == "WARN"
+                        else "CONFLICTED"
+                    ),
                     "issues": count
                 })
 
@@ -249,6 +338,7 @@ def validate_data():
                 results.append({
                     "check": name,
                     "status": "FAIL",
+                    "classification": "CONFLICTED",
                     "error": str(error)
                 })
 
@@ -305,6 +395,37 @@ def validate_data():
 
         print(registry.to_string(index=False))
 
+    results.append({
+        "check": "Cross-provider source discrepancy review",
+        "status": "MISSING",
+        "classification": "MISSING",
+        "issues": None,
+        "details": (
+            "No independent ESPN, Pro Football Reference, or official NFL "
+            "stat feed is currently ingested for automated comparison."
+        ),
+    })
+    freshness_classifications = {
+        "current": ("PASS", "CONFIRMED"),
+        "delayed": ("WARN", "STALE"),
+        "stale": ("WARN", "STALE"),
+        "unavailable": ("MISSING", "MISSING"),
+        "unverified": ("MISSING", "MISSING"),
+    }
+    for dataset in get_dataset_freshness():
+        status, classification = freshness_classifications.get(
+            dataset.get("classification"),
+            ("MISSING", "MISSING"),
+        )
+        results.append({
+            "check": f"Dataset freshness: {dataset['dataset_name']}",
+            "status": status,
+            "classification": classification,
+            "retrieved_at": dataset.get("retrieved_at"),
+            "provider_updated_at": dataset.get("provider_updated_at"),
+            "details": dataset.get("workflow_status"),
+        })
+
     print("\nQUARANTINE FILES")
 
     quarantine_files = list(
@@ -328,6 +449,22 @@ def validate_data():
     failed = sum(
         r["status"] == "FAIL" for r in results
     )
+    missing = sum(
+        r.get("classification") == "MISSING" for r in results
+    )
+    classifications = {
+        name: sum(
+            r.get("classification") == name
+            for r in results
+        )
+        for name in (
+            "CONFIRMED",
+            "ESTIMATED",
+            "MISSING",
+            "STALE",
+            "CONFLICTED",
+        )
+    }
 
     report = {
         "timestamp": datetime.now().isoformat(),
@@ -335,6 +472,8 @@ def validate_data():
         "passed": passed,
         "warnings": warnings,
         "failed": failed,
+        "missing": missing,
+        "classifications": classifications,
         "results": results,
         "season_coverage": coverage.to_dict("records"),
         "player_coverage": players.to_dict("records"),

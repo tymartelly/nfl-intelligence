@@ -1,10 +1,11 @@
 
 from database import get_connection
+from database import get_read_connection
 from team_aliases import normalized_team_sql
 
 
 def get_team_statistics(season):
-    with get_connection() as conn:
+    with get_read_connection() as conn:
         return conn.execute(f"""
             WITH team_games AS (
                 SELECT

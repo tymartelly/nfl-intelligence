@@ -1,272 +1,98 @@
-import numpy as np
 import plotly.express as px
 import streamlit as st
 import pandas as pd
 from simulation.engine import SimulationEngine
 from simulation.box_score import (
     format_box_score,
+    box_score_to_csv,
     box_score_to_json,
 )
 from simulation.statistics import StatisticsAccumulator
-from datetime import date
-from database import get_connection
-from game_center import (
-    get_game_weeks,
-    get_weekly_games,
-    get_game_team_stats,
-    get_game_player_stats
+from simulation.experiment import (
+    run_statistical_experiment,
+    statistical_experiment_csv,
+    statistical_experiment_json,
 )
 
 
-def get_game_window(gameday, gametime):
-    day = pd.to_datetime(gameday).day_name()
-    try:
-        hour = int(str(gametime).split(":")[0])
-    except (ValueError, TypeError):
-        return day
-    if day == "Thursday" and hour >= 19:
-        return "TNF"
-    if day == "Sunday":
-        return "SNF" if hour >= 19 else "Sunday Late" if hour >= 16 else "Sunday Early"
-    if day == "Monday" and hour >= 19:
-        return "MNF"
-    return day
-
-
-def get_current_week(season):
-
-    with get_connection() as conn:
-
-        result = conn.execute("""
-            SELECT week
-            FROM schedules
-            WHERE season = ?
-              AND game_type = 'REG'
-            ORDER BY ABS(
-                DATE_DIFF(
-                    'day',
-                    CAST(gameday AS DATE),
-                    CURRENT_DATE
-                )
-            )
-            LIMIT 1
-        """, [season]).fetchone()
-
-    return int(result[0]) if result else 1
-
-
-def render_player_table(data, columns):
-
-    available = [
-        col for col in columns
-        if col in data.columns
-    ]
-
-    st.dataframe(
-        data[available],
-        hide_index=True,
-        width="stretch"
-    )
-
-
-def render_box_score(game):
-
-    home = game["home_team"]
-    away = game["away_team"]
-
-    st.divider()
-
-    st.subheader("Historical Box Score")
-
-    left, right = st.columns(2)
-
-    with left:
-        st.caption("AWAY TEAM")
-        st.header(away)
-        st.title(str(int(game["away_score"])))
-
-    with right:
-        st.caption("HOME TEAM")
-        st.header(home)
-        st.title(str(int(game["home_score"])))
-
-    team_data = get_game_team_stats(
-        game["game_id"]
-    )
-
-    player_data = get_game_player_stats(
-        game["game_id"]
-    )
-
-    st.divider()
-
-    st.subheader("Team Statistics")
-
-    metrics = {
-        "passing_yards": "Passing Yards",
-        "rushing_yards": "Rushing Yards",
-        "attempts": "Pass Attempts",
-        "completions": "Completions",
-        "carries": "Rushing Attempts",
-        "passing_tds": "Passing Touchdowns",
-        "rushing_tds": "Rushing Touchdowns",
-        "passing_interceptions": "Interceptions Thrown",
-        "def_sacks": "Defensive Sacks",
-        "penalties": "Penalties",
-        "penalty_yards": "Penalty Yards"
-    }
-
-    home_data = team_data[
-        team_data["team"] == home
-    ]
-
-    away_data = team_data[
-        team_data["team"] == away
-    ]
-
-    for metric, label in metrics.items():
-
-        if metric not in team_data.columns:
-            continue
-
-        home_value = (
-            home_data[metric].iloc[0]
-            if not home_data.empty
-            else None
-        )
-
-        away_value = (
-            away_data[metric].iloc[0]
-            if not away_data.empty
-            else None
-        )
-
-        c1, c2, c3 = st.columns([1, 2, 1])
-
-        c1.write(
-            f"**{away_value:.0f}**"
-            if pd.notna(away_value)
-            else "MISSING"
-        )
-
-        c2.write(label)
-
-        c3.write(
-            f"**{home_value:.0f}**"
-            if pd.notna(home_value)
-            else "MISSING"
-        )
-
-    st.divider()
-
-    passing, rushing, receiving, defense = st.tabs([
-        "Passing",
-        "Rushing",
-        "Receiving",
-        "Defense"
-    ])
-
-    categories = [
-        (
-            passing,
-            "attempts",
-            [
-                "player",
-                "completions",
-                "attempts",
-                "passing_yards",
-                "passing_tds"
-            ]
-        ),
-        (
-            rushing,
-            "carries",
-            [
-                "player",
-                "carries",
-                "rushing_yards",
-                "rushing_tds"
-            ]
-        ),
-        (
-            receiving,
-            "targets",
-            [
-                "player",
-                "targets",
-                "receptions",
-                "receiving_yards",
-                "receiving_tds"
-            ]
-        ),
-        (
-            defense,
-            None,
-            [
-                "player",
-                "position",
-                "def_sacks",
-                "def_interceptions"
-            ]
-        )
-    ]
-
-    for tab, activity, columns in categories:
-
-        with tab:
-
-            left, right = st.columns(2)
-
-            for container, team in [
-                (left, away),
-                (right, home)
-            ]:
-
-                with container:
-
-                    st.markdown(f"### {team}")
-
-                    data = player_data[
-                        player_data["team"] == team
-                    ].copy()
-
-                    if activity in data.columns:
-                        data = data[
-                            data[activity] > 0
-                        ].sort_values(
-                            activity,
-                            ascending=False
-                        )
-
-                    elif activity is None:
-                        data = data[
-                            (data["def_sacks"] > 0)
-                            | (data["def_interceptions"] > 0)
-                        ]
-
-                    render_player_table(
-                        data,
-                        columns
-                    )
-
-def render_simulation_experiment():
+def render_simulation_experiment() -> None:
     st.subheader("Statistical Simulation")
-    st.caption("Synthetic Monte Carlo experiment — independent of selected NFL teams")
+    st.caption(
+        "Synthetic Monte Carlo experiment — independent of selected NFL teams"
+    )
     iterations = st.selectbox("Simulation Iterations", [1000, 5000, 10000, 25000], index=2, key="lab_iterations")
     seed = st.number_input("Random Seed", min_value=0, value=42, step=1, key="lab_seed")
     config = (int(iterations), int(seed))
     if st.button("Run Simulation", type="primary", key="lab_run"):
-        rng = np.random.default_rng(config[1])
-        st.session_state["lab_results"] = (config, rng.normal(100, 20, config[0]))
+        samples, metadata = run_statistical_experiment(*config)
+        st.session_state["lab_results"] = (config, samples, metadata)
     saved = st.session_state.get("lab_results")
-    if saved is not None and saved[0] == config:
+    if saved is not None and len(saved) == 3 and saved[0] == config:
         results = saved[1]
-        c1, c2, c3 = st.columns(3)
-        c1.metric("Mean", f"{results.mean():.1f}")
-        c2.metric("Median", f"{np.median(results):.1f}")
-        c3.metric("Simulations", f"{len(results):,}")
-        fig = px.histogram(x=results, nbins=40, template="plotly_dark", title="Synthetic distribution")
-        st.plotly_chart(fig, width="stretch")
+        metadata = saved[2]
+        summary = metadata["summary"]
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Mean", f"{summary['mean']:.2f}")
+        c2.metric("Median", f"{summary['median']:.2f}")
+        c3.metric(
+            "Standard deviation",
+            f"{summary['standard_deviation']:.2f}",
+        )
+        c4.metric("Simulations", f"{len(results):,}")
+        c5, c6 = st.columns(2)
+        c5.metric(
+            "Monte Carlo standard error",
+            f"{summary['monte_carlo_standard_error_of_mean']:.3f}",
+        )
+        interval = summary["mean_95_percent_monte_carlo_interval"]
+        c6.metric(
+            "95% mean sampling interval",
+            f"{interval[0]:.2f} to {interval[1]:.2f}",
+        )
+        percentile_rows = pd.DataFrame([
+            {
+                "Percentile": percentile.upper(),
+                "Synthetic value": value,
+            }
+            for percentile, value in summary["percentiles"].items()
+        ])
+        st.dataframe(
+            percentile_rows,
+            hide_index=True,
+            alt="Synthetic distribution percentile values",
+        )
+        fig = px.histogram(
+            x=results,
+            nbins=40,
+            template="plotly_dark",
+            title="Synthetic distribution",
+        )
+        st.plotly_chart(
+            fig,
+            width="stretch",
+            alt="Distribution of synthetic normal simulation draws",
+        )
+        st.caption(
+            f"Seed: {metadata['random_seed']} · "
+            f"Model: {metadata['model_version']} · "
+            f"Software: {metadata['software_version']} · "
+            "Monte Carlo precision is not real-world predictive accuracy."
+        )
+        export_left, export_right = st.columns(2)
+        with export_left:
+            st.download_button(
+                "Download synthetic samples CSV",
+                data=statistical_experiment_csv(results),
+                file_name=f"synthetic_experiment_seed_{seed}.csv",
+                mime="text/csv",
+            )
+        with export_right:
+            st.download_button(
+                "Download experiment metadata JSON",
+                data=statistical_experiment_json(metadata),
+                file_name=f"synthetic_experiment_seed_{seed}.json",
+                mime="application/json",
+            )
     elif saved is not None:
         st.info("Settings changed. Run the simulation again.")
 
@@ -297,7 +123,7 @@ def render_synthetic_game():
     if st.button(
         "Simulate Game",
         type="primary",
-        use_container_width=True,
+        width="stretch",
         key="run_synthetic_game"
     ):
 
@@ -409,7 +235,8 @@ def render_synthetic_game():
                             columns=list(columns.values())
                         ),
                         hide_index=True,
-                        use_container_width=True
+                        width="stretch",
+                        alt=f"Synthetic {team.team} {activity_field} statistics",
                     )
 
     with totals_tab:
@@ -445,7 +272,8 @@ def render_synthetic_game():
         st.dataframe(
             comparison,
             hide_index=True,
-            use_container_width=True
+            width="stretch",
+            alt="Synthetic team statistics comparison",
         )
 
     with st.expander("Full Text Box Score"):
@@ -456,7 +284,7 @@ def render_synthetic_game():
 
     st.subheader("Export Results")
 
-    export_left, export_right = st.columns(2)
+    export_left, export_middle, export_right = st.columns(3)
 
     with export_left:
         st.download_button(
@@ -473,97 +301,28 @@ def render_synthetic_game():
             file_name="synthetic_box_score.json",
             mime="application/json"
         )
+    with export_middle:
+        st.download_button(
+            "Download CSV",
+            data=box_score_to_csv(game),
+            file_name="synthetic_box_score.csv",
+            mime="text/csv",
+        )
 
 
 
 def render_simulation_lab():
-    st.title("Simulation Lab")
-    
-    st.divider()
+    """Render synthetic football and statistical experiments only."""
 
-    with get_connection() as conn:
-
-        seasons = conn.execute("""
-            SELECT DISTINCT season
-            FROM schedules
-            ORDER BY season DESC
-        """).df()["season"].tolist()
-
-    if not seasons:
-        st.warning("No seasons available.")
-        return
-
-    c1, c2 = st.columns(2)
-
-    with c1:
-
-        season = st.selectbox(
-            "Season",
-            seasons,
-            key="simulation_season"
-        )
-
-    weeks = get_game_weeks(season)
-
-    if not weeks:
-        st.warning("No weeks available.")
-        return
-
-    current_week = get_current_week(season)
-
-    default_index = (
-        weeks.index(current_week)
-        if current_week in weeks
-        else 0
+    section = st.segmented_control(
+        "Research activity",
+        ["Statistical Experiment", "Football Simulation"],
+        default="Statistical Experiment",
+        key="research_lab_activity",
+        persist_state="session",
     )
-
-    with c2:
-
-        week = st.selectbox(
-            "NFL Week",
-            weeks,
-            index=default_index,
-            format_func=lambda w: f"Week {w}",
-            key=f"simulation_week_{season}"
-        )
-
-    games = get_weekly_games(season, week)
-
-    if games.empty:
-        st.info("No games available.")
-        return
-
-    game_options = {
-        row.game_id:
-        f"{get_game_window(row.gameday, row.gametime)} — {row.away_team} @ {row.home_team}"
-        for row in games.itertuples()
-    }
-
-    game_id = st.selectbox(
-        "Select NFL Matchup",
-        list(game_options.keys()),
-        format_func=lambda g: game_options[g],
-        key=f"simulation_game_{season}_{week}"
-    )
-
-    game = games[
-        games["game_id"] == game_id
-    ].iloc[0]
-
-    st.divider()
-
-    left, right = st.columns(2)
-    with left:
-        st.caption("AWAY")
-        st.header(game["away_team"])
-    with right:
-        st.caption("HOME")
-        st.header(game["home_team"])
-
-    st.caption(f"Season {season} | Week {week} | {game['gameday']}")
-    st.divider()
-    st.caption("The educational simulator is independent of the selected NFL matchup.")
-    render_synthetic_game()
-    st.divider()
-    st.caption("Simulation Lab V0.2.1 | Historical Research | Data: nflverse")
+    if section == "Statistical Experiment":
+        render_simulation_experiment()
+    else:
+        render_synthetic_game()
 

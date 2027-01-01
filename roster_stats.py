@@ -1,23 +1,25 @@
 from database import get_connection
+from database import get_read_connection
 
 CURRENT_SEASON = 2026
 
 
-def get_roster_teams():
-    with get_connection() as conn:
+def get_roster_teams(season=CURRENT_SEASON):
+    with get_read_connection() as conn:
         return conn.execute("""
             SELECT DISTINCT team
             FROM rosters
             WHERE season = ?
             AND team IS NOT NULL
             ORDER BY team
-        """, [CURRENT_SEASON]).df()
+        """, [season]).df()
 
 
-def get_team_roster(team):
-    with get_connection() as conn:
+def get_team_roster(team, season=CURRENT_SEASON):
+    with get_read_connection() as conn:
         return conn.execute("""
             SELECT
+                gsis_id,
                 full_name AS player,
                 position,
                 jersey_number,
@@ -29,10 +31,10 @@ def get_team_roster(team):
             WHERE season = ?
             AND team = ?
             ORDER BY position, full_name
-        """, [CURRENT_SEASON, team]).df()
+        """, [season, team]).df()
 
-def get_player_bio(player_id):
-    with get_connection() as conn:
+def get_player_bio(player_id, season=CURRENT_SEASON):
+    with get_read_connection() as conn:
         return conn.execute("""
             SELECT
                 full_name,
@@ -51,4 +53,4 @@ def get_player_bio(player_id):
             FROM rosters
             WHERE gsis_id = ?
             AND season = ?
-        """, [player_id, CURRENT_SEASON]).df()
+        """, [player_id, season]).df()

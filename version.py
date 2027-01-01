@@ -1,0 +1,3 @@
+APP_NAME = "NFL Intelligence"
+VERSION = "2.0.0"
+RELEASE_LABEL = f"{APP_NAME} V{VERSION}"

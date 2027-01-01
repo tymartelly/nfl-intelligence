@@ -1,5 +1,5 @@
 
-streamlit
+streamlit>=1.68.0
 nflreadpy
 polars
 duckdb
@@ -11,3 +11,7 @@ plotly
 pyarrow
 requests
 pytest
+
+nba_api==1.12.0
+
+pypdf==7.4.2

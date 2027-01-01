@@ -1,6 +1,6 @@
 
 from database import (
-    get_connection,
+    get_read_connection as get_connection,
     get_available_seasons,
     database_status,
     DB_PATH

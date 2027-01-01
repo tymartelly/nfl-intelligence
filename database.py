@@ -1,16 +1,66 @@
 
-import duckdb
+from collections.abc import Iterable, Mapping
 from pathlib import Path
+
+import duckdb
+import pandas as pd
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
 DATA_DIR.mkdir(exist_ok=True)
 
 DB_PATH = DATA_DIR / "nfl_intelligence.duckdb"
+PROTECTED_ARCHIVE_PATH = DB_PATH
+CURRENT_DB_PATH = DATA_DIR / "current" / "nfl_current.duckdb"
+
+
+def is_protected_archive(path) -> bool:
+    """True when path resolves (aliases, case, symlinks) to the archive."""
+
+    candidate = Path(path)
+    archive = PROTECTED_ARCHIVE_PATH
+    try:
+        if candidate.exists() and archive.exists():
+            return candidate.samefile(archive)
+    except OSError:
+        pass
+    return candidate.resolve() == archive.resolve()
+
+
+def ensure_current_database() -> Path:
+    """Create the mutable current-data database from the archive once."""
+
+    import shutil
+
+    if not CURRENT_DB_PATH.exists():
+        CURRENT_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+        staging = CURRENT_DB_PATH.with_suffix(".duckdb.tmp")
+        shutil.copyfile(PROTECTED_ARCHIVE_PATH, staging)
+        staging.replace(CURRENT_DB_PATH)
+    return CURRENT_DB_PATH
+
+
+def use_current_database() -> Path:
+    """Point maintenance operations at the mutable database."""
+
+    global DB_PATH
+    DB_PATH = ensure_current_database()
+    return DB_PATH
 
 
 def get_connection():
+    """Open a maintenance-capable connection; never the protected archive."""
+    if is_protected_archive(DB_PATH):
+        raise PermissionError(
+            "The protected archive is read-only; writable connections "
+            "must target the current-data database."
+        )
     return duckdb.connect(str(DB_PATH))
+
+
+def get_read_connection():
+    """Open the existing database without write access."""
+    return duckdb.connect(str(DB_PATH), read_only=True)
 
 
 def initialize_database():
@@ -36,6 +86,81 @@ def initialize_database():
                 details VARCHAR
             )
         """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS dataset_availability (
+                dataset_name VARCHAR PRIMARY KEY,
+                original_provider VARCHAR,
+                license VARCHAR,
+                attribution_requirements VARCHAR,
+                commercial_use_restrictions VARCHAR,
+                available_seasons VARCHAR,
+                latest_available_week INTEGER,
+                retrieval_timestamp VARCHAR,
+                provider_updated_at VARCHAR,
+                update_frequency VARCHAR,
+                workflow_status VARCHAR,
+                missing_fields VARCHAR,
+                availability_classification VARCHAR,
+                approved_fallback VARCHAR,
+                blocked_components VARCHAR,
+                source_url VARCHAR,
+                license_review_status VARCHAR,
+                local_record_count BIGINT,
+                updated_at TIMESTAMP
+            )
+        """)
+
+
+def save_dataset_availability(
+    records: Iterable[Mapping[str, object]],
+) -> None:
+    """Persist dataset source, availability, license, and freshness metadata."""
+
+    columns = [
+        "dataset_name",
+        "original_provider",
+        "license",
+        "attribution_requirements",
+        "commercial_use_restrictions",
+        "available_seasons",
+        "latest_available_week",
+        "retrieval_timestamp",
+        "provider_updated_at",
+        "update_frequency",
+        "workflow_status",
+        "missing_fields",
+        "availability_classification",
+        "approved_fallback",
+        "blocked_components",
+        "source_url",
+        "license_review_status",
+        "local_record_count",
+    ]
+
+    with get_connection() as conn:
+        conn.executemany(
+            f"""
+            INSERT OR REPLACE INTO dataset_availability (
+                {", ".join(columns)}, updated_at
+            )
+            VALUES ({", ".join(["?"] * len(columns))}, CURRENT_TIMESTAMP)
+            """,
+            [
+                [record.get(column) for column in columns]
+                for record in records
+            ],
+        )
+
+
+def get_dataset_availability() -> pd.DataFrame:
+    """Return persisted dataset source and availability metadata."""
+
+    with get_read_connection() as conn:
+        return conn.execute("""
+            SELECT *
+            FROM dataset_availability
+            ORDER BY dataset_name
+        """).df()
 
 
 def save_table(table_name, dataframe):
@@ -74,21 +199,21 @@ def save_table(table_name, dataframe):
 
 
 def database_status():
-    with get_connection() as conn:
+    with get_read_connection() as conn:
         return conn.execute("""
             SELECT * FROM data_registry
             ORDER BY table_name
         """).df()
 
 def get_teams():
-    with get_connection() as conn:
+    with get_read_connection() as conn:
         return conn.execute("""
             SELECT * FROM teams
         """).df()
 
 
 def get_available_seasons():
-    with get_connection() as conn:
+    with get_read_connection() as conn:
         return conn.execute("""
             SELECT DISTINCT season
             FROM schedules
@@ -97,7 +222,7 @@ def get_available_seasons():
 
 
 def get_schedule(season):
-    with get_connection() as conn:
+    with get_read_connection() as conn:
         return conn.execute("""
             SELECT *
             FROM schedules
@@ -107,7 +232,7 @@ def get_schedule(season):
 
 
 def get_completed_games(season):
-    with get_connection() as conn:
+    with get_read_connection() as conn:
         return conn.execute("""
             SELECT *
             FROM schedules

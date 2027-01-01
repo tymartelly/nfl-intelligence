@@ -141,7 +141,8 @@ class SimulationEngine:
             date="Synthetic Test Game",
             away=away,
             home=home,
-            overtime=state.quarter > 4
+            overtime=state.quarter > 4,
+            seed=self.seed,
         )
 
         assert_valid_game(game)

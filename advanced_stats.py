@@ -1,11 +1,12 @@
 
 from database import get_connection
+from database import get_read_connection
 from team_aliases import normalized_team_sql
 
 
 def get_advanced_statistics(season):
 
-    with get_connection() as conn:
+    with get_read_connection() as conn:
 
         return conn.execute(f"""
             SELECT
@@ -70,7 +71,7 @@ def get_advanced_statistics(season):
 
 def get_yards_allowed(season):
 
-    with get_connection() as conn:
+    with get_read_connection() as conn:
 
         return conn.execute(f"""
             SELECT

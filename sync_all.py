@@ -12,6 +12,7 @@ from database import (
     database_status
 )
 from data_freshness import record_dataset_freshness
+from prediction_pipeline import capture_weekly_prediction_snapshot
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -33,7 +34,20 @@ logging.basicConfig(
 )
 
 
+def require_mutable_target():
+    """Direct synchronization at the current-data database only."""
+
+    import database
+
+    target = database.use_current_database()
+    if database.is_protected_archive(target):
+        raise PermissionError("Synchronization must not target the archive.")
+    return target
+
+
 def sync_all():
+
+    require_mutable_target()
 
     start = datetime.now()
 
@@ -110,6 +124,13 @@ def sync_all():
         logging.info("Downloading roster records")
 
         sync_rosters()
+        snapshot = capture_weekly_prediction_snapshot()
+        logging.info(
+            "Prediction inputs snapshotted: %s (%s; %s feature rows)",
+            snapshot.snapshot_id,
+            snapshot.snapshot_week,
+            snapshot.feature_rows,
+        )
         elapsed = datetime.now() - start
 
         logging.info("Synchronization successful")

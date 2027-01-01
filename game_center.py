@@ -1,10 +1,11 @@
 
 from database import get_connection
+from database import get_read_connection
 
 
 def get_game_weeks(season):
 
-    with get_connection() as conn:
+    with get_read_connection() as conn:
 
         return conn.execute("""
             SELECT DISTINCT week
@@ -17,7 +18,7 @@ def get_game_weeks(season):
 
 def get_weekly_games(season, week):
 
-    with get_connection() as conn:
+    with get_read_connection() as conn:
 
         return conn.execute("""
             SELECT
@@ -40,7 +41,7 @@ def get_weekly_games(season, week):
 
 def get_game_team_stats(game_id):
 
-    with get_connection() as conn:
+    with get_read_connection() as conn:
 
         return conn.execute("""
             SELECT
@@ -67,7 +68,7 @@ def get_game_team_stats(game_id):
 
 def get_game_player_stats(game_id):
 
-    with get_connection() as conn:
+    with get_read_connection() as conn:
 
         return conn.execute("""
             SELECT

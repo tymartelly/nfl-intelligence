@@ -1,11 +1,11 @@
 from datetime import datetime, timezone
-from pathlib import Path
 from zoneinfo import ZoneInfo
 import json
 
 import requests
 
 from database import get_connection, initialize_database
+from database import get_read_connection
 
 
 AUTOMATION_STATUS_URL = (
@@ -22,10 +22,11 @@ RELEASE_API_URL = (
 
 DATASETS = {
     "schedules": "schedules",
-    "team_stats": "team_stats",
-    "player_stats": "player_stats",
+    "team_stats": "stats_team",
+    "player_stats": "stats_player",
     "rosters": "rosters",
     "play_by_play": "pbp",
+    "snap_counts": "snap_counts",
 }
 
 FRESHNESS_CRITERIA = {
@@ -35,6 +36,7 @@ FRESHNESS_CRITERIA = {
     "unavailable": "The source could not be contacted or returned no usable metadata.",
     "unverified": "A retrieval occurred, but provider/workflow metadata is missing.",
 }
+_UNSET = object()
 
 
 def utc_now() -> datetime:
@@ -195,34 +197,51 @@ def classify_freshness(
 
 def get_local_dataset_metadata() -> list[dict]:
     metadata = []
-    queries = [
-        (
-            "schedules",
-            "SELECT COUNT(*) FROM schedules",
-            "SELECT MAX(season), MAX(week) FROM schedules",
-        ),
-        (
-            "team_stats",
-            "SELECT COUNT(*) FROM team_stats",
-            "SELECT MAX(season), MAX(week) FROM team_stats",
-        ),
-        (
-            "player_stats",
-            "SELECT COUNT(*) FROM player_stats",
-            "SELECT MAX(season), MAX(week) FROM player_stats",
-        ),
-        (
-            "rosters",
-            "SELECT COUNT(*) FROM rosters",
-            "SELECT MAX(season), NULL FROM rosters",
-        ),
-    ]
+    tables = ("schedules", "team_stats", "player_stats", "rosters")
 
-    with get_connection() as conn:
-        for name, count_query, latest_query in queries:
+    with get_read_connection() as conn:
+        for name in tables:
             try:
-                count = conn.execute(count_query).fetchone()[0]
-                latest = conn.execute(latest_query).fetchone()
+                count = conn.execute(
+                    f"SELECT COUNT(*) FROM {name}"
+                ).fetchone()[0]
+                columns = {
+                    row[0]
+                    for row in conn.execute(
+                        f"DESCRIBE {name}"
+                    ).fetchall()
+                }
+                week_expression = "NULL"
+                if "week" in columns:
+                    week_expression = "MAX(week)"
+                    if (
+                        name == "schedules"
+                        and {"game_type", "home_score", "away_score"}.issubset(columns)
+                    ):
+                        week_expression = """
+                            MAX(CASE
+                                WHEN season = (SELECT MAX(season) FROM schedules)
+                                 AND game_type = 'REG'
+                                 AND home_score IS NOT NULL
+                                 AND away_score IS NOT NULL
+                                THEN week
+                            END)
+                        """
+                    elif (
+                        name in {"team_stats", "player_stats"}
+                        and "season_type" in columns
+                    ):
+                        week_expression = f"""
+                            MAX(CASE
+                                WHEN season = (SELECT MAX(season) FROM {name})
+                                 AND season_type = 'REG'
+                                THEN week
+                            END)
+                        """
+                latest = conn.execute(f"""
+                    SELECT MAX(season), {week_expression}
+                    FROM {name}
+                """).fetchone()
                 metadata.append({
                     "dataset": name,
                     "row_count": count,
@@ -242,14 +261,28 @@ def get_local_dataset_metadata() -> list[dict]:
 def record_dataset_freshness(
     dataset_name,
     retrieval_timestamp,
-    provider_timestamp=None,
-    workflow_status=None,
+    provider_timestamp=_UNSET,
+    workflow_status=_UNSET,
     latest_season=None,
     latest_week=None,
     row_count=None,
     source_available=True,
     details=None,
 ) -> dict:
+    """Persist retrieval metadata without erasing unmentioned source status."""
+
+    existing = get_dataset_freshness(dataset_name)
+    previous = existing if isinstance(existing, dict) else {}
+    provider_timestamp = (
+        previous.get("provider_updated_at")
+        if provider_timestamp is _UNSET
+        else provider_timestamp
+    )
+    workflow_status = (
+        previous.get("workflow_status")
+        if workflow_status is _UNSET
+        else workflow_status
+    )
     retrieval = parse_provider_timestamp(retrieval_timestamp)
     provider = parse_provider_timestamp(provider_timestamp)
     checked = utc_now()
@@ -307,6 +340,21 @@ def refresh_dataset_freshness(session=None) -> list[dict]:
         "latest_season": None,
         "latest_week": None,
     })
+    for dataset_name in (
+        "snap_counts",
+        "participation",
+        "nextgen_stats_passing",
+        "nextgen_stats_receiving",
+        "nextgen_stats_rushing",
+    ):
+        existing = get_dataset_freshness(dataset_name)
+        if existing:
+            local_metadata.append({
+                "dataset": dataset_name,
+                "row_count": existing.get("row_count"),
+                "latest_season": existing.get("latest_season"),
+                "latest_week": existing.get("latest_week"),
+            })
     for item in local_metadata:
         dataset_name = item["dataset"]
         provider = fetch_provider_update_timestamp(
@@ -353,8 +401,7 @@ def refresh_dataset_freshness(session=None) -> list[dict]:
 
 
 def get_dataset_freshness(dataset_name=None) -> dict | list[dict]:
-    initialize_database()
-    with get_connection() as conn:
+    with get_read_connection() as conn:
         if dataset_name:
             row = conn.execute("""
                 SELECT

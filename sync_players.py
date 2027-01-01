@@ -1,11 +1,13 @@
 
 import nflreadpy as nfl
+from datetime import datetime, timezone
 
 from database import (
     initialize_database,
     save_table,
     database_status
 )
+from data_freshness import record_dataset_freshness
 
 SEASONS = list(range(2016, 2027))
 
@@ -27,6 +29,13 @@ def sync_players():
     print(f"Player statistics records: {len(players):,}")
 
     save_table("player_stats", players)
+    record_dataset_freshness(
+        "player_stats",
+        datetime.now(timezone.utc).isoformat(),
+        latest_season=int(players["season"].max()),
+        latest_week=int(players["week"].max()),
+        row_count=len(players),
+    )
 
     print("\nAvailable player statistics:")
 

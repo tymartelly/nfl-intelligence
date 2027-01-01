@@ -1,4 +1,4 @@
-from database import get_connection
+from database import get_read_connection as get_connection
 from roster_stats import get_roster_teams, get_team_roster
 
 

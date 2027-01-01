@@ -1,5 +1,5 @@
 
-from database import get_connection
+from database import get_read_connection as get_connection
 
 from player_stats import (
     get_positions,

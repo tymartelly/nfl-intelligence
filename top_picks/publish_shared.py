@@ -1,0 +1,208 @@
+
+import argparse, math
+from datetime import datetime, timezone
+from pathlib import Path
+import pandas as pd
+from top_picks.projection_store import revision,snapshot,publish,key
+ROUTES={'QB':('passing_yards','passing_attempts','rushing_yards'),'RB':('rushing_yards','rushing_attempts','receptions'),'WR':('receiving_yards','receptions'),'TE':('receiving_yards','receptions')}
+TARGETS=('pts','ast','reb','pra','fg3m','stl','blk','dd','td')
+def record(sport,game,player,target,value,name,team,position,start,matchup):
+    if value is None or not math.isfinite(float(value)): return None
+    return dict(sport=sport,game_id=str(game),player_id=str(player),target=target,projection=float(value),player_name=str(name),team=str(team),position=str(position),start=pd.Timestamp(start).isoformat(),matchup=str(matchup),captured_at=datetime.now(timezone.utc).isoformat())
+
+# NFL PUBLICATION PERFORMANCE CACHE
+
+def enable_nfl_performance_cache():
+    import contextual_model_inference as inference
+    import contextual_extra_sources as extra
+    from functools import wraps
+    from collections import OrderedDict
+    from copy import deepcopy
+    import pandas as pd
+    import hashlib
+    import pickle
+    import atexit
+
+    originals = []
+    statistics = {}
+
+    def install(module, name, limit):
+        original = getattr(module, name, None)
+
+        if not callable(original):
+            return
+
+        cache = OrderedDict()
+        stats = {"hits": 0, "misses": 0}
+        statistics[name] = stats
+
+        def encode(value):
+            if isinstance(value, pd.DataFrame):
+                return (
+                    "dataframe",
+                    hashlib.sha256(
+                        pickle.dumps(value, protocol=5)
+                    ).hexdigest()
+                )
+
+            if isinstance(value, dict):
+                return tuple(
+                    (str(k), encode(v))
+                    for k, v in sorted(
+                        value.items(),
+                        key=lambda item: str(item[0])
+                    )
+                )
+
+            if isinstance(value, (tuple, list)):
+                return tuple(encode(v) for v in value)
+
+            return pickle.dumps(value, protocol=5)
+
+        @wraps(original)
+        def cached(*args, **kwargs):
+            key = hashlib.sha256(
+                pickle.dumps(
+                    (encode(args), encode(kwargs)),
+                    protocol=5
+                )
+            ).hexdigest()
+
+            if key in cache:
+                stats["hits"] += 1
+                cache.move_to_end(key)
+                return deepcopy(cache[key])
+
+            stats["misses"] += 1
+
+            result = original(*args, **kwargs)
+
+            cache[key] = deepcopy(result)
+
+            if len(cache) > limit:
+                cache.popitem(last=False)
+
+            return result
+
+        originals.append((module, name, original))
+        setattr(module, name, cached)
+
+        print("CACHE ENABLED:", name, flush=True)
+
+    install(
+        inference,
+        "build_contextual_research_features",
+        128
+    )
+
+    install(
+        inference,
+        "build_pregame_features",
+        128
+    )
+
+    install(
+        extra,
+        "normalize_depth",
+        4
+    )
+
+    def report():
+        print("=== NFL CACHE PERFORMANCE ===")
+
+        for name, stats in statistics.items():
+            print(name, stats)
+
+        for module, name, original in originals:
+            setattr(module, name, original)
+
+    atexit.register(report)
+
+
+def nfl():
+    source_revision = revision('NFL')
+    enable_nfl_performance_cache()
+    from player_dashboard_games import load_dashboard_games
+    from player_dashboard_players import load_dashboard_players
+    from player_dashboard_outputs import _contextual_estimate
+    values,records={},[]
+    counts={'attempted':0,'unavailable':0}
+    games=load_dashboard_games(2026,'Upcoming Matchups')
+    for g in games.to_dict('records'):
+        print('NFL game:',g['game_id'],flush=True)
+        for pos,targets in ROUTES.items():
+            players=load_dashboard_players(2026,g,pos,'Upcoming Matchups')
+            for p in players.to_dict('records'):
+                if not p.get('selectable',False): continue
+                for target in targets:
+                    counts['attempted']+=1
+                    result,reason=_contextual_estimate(pos,target,g,p)
+                    value=result['estimate'] if result is not None else None
+                    values[key(g['game_id'],p['player_id'],target)]={'projection':float(value) if value is not None and math.isfinite(float(value)) else None,'reason':reason}
+                    r=record('NFL',g['game_id'],p['player_id'],target,value,p['player_display_name'],p['team_normalized'],pos,g['kickoff_utc'],g['matchup_label'])
+                    if r: records.append(r)
+                    else: counts['unavailable']+=1
+                    if counts['attempted']%25==0: print('NFL attempts:',counts['attempted'],'published candidates:',len(records),flush=True)
+        # NFL incremental publication
+        publish(
+            'NFL', source_revision,
+            values, records, counts,
+            complete=False
+        )
+        print(
+            'NFL saved:', len(records),
+            'projections', flush=True
+        )
+    return values,records,counts
+
+def nba():
+    from nba.unified_dashboard import get_schedule,load_preview,fingerprint
+    from nba.research_dashboard import team_directory
+    from nba.automation.depth_chart_positions import apply_positions
+    from nba.automation.availability import get_availability
+    from top_picks.nba_shared_calculation import calculate_all
+    games,snap=get_schedule(); report,players,probabilities,features=load_preview()
+    assert snap['database_sha256'].lower()==report['database_sha256'].lower()
+    path=Path(report['directory'])/'projections.csv'
+    assert fingerprint(path)==report['file_sha256']['projections']
+    points=pd.read_csv(path,dtype={'game_id':str})
+    now=pd.Timestamp.now(tz='UTC'); today=now.tz_convert('America/New_York').date()
+    games=games[games['status'].eq(1)&games['tipoff'].gt(now)&pd.to_datetime(games['game_date']).dt.date.isin([today,today+pd.Timedelta(days=1)])]
+    teams=team_directory().set_index('team_id')['abbreviation']
+    values,records={},[]; counts={'attempted':0,'out':0,'fallback':0}
+    for g in games.to_dict('records'):
+        game=g['game_id']; print('NBA game:',game,flush=True)
+        available=players[players['game_id'].eq(game)&players['scheduled_tipoff_utc'].gt(now)].copy()
+        available['display_position']=available['estimated_position'].fillna('UNRESOLVED').astype(str)
+        available=available.merge(probabilities[['game_id','player_id']].drop_duplicates(),on=['game_id','player_id'],how='inner',validate='one_to_one')
+        if available.empty: continue
+        available['team_name']=available['team_id'].map(teams)
+        available=apply_positions(available,snap['database_sha256'])
+        available=available.loc[~(available['_team_conflict']|available['_identity_unverified'])]
+        for p in available.to_dict('records'):
+            player=int(p['player_id'])
+            try: status=get_availability(game,player,p['team_id'])
+            except Exception: status='UNKNOWN'
+            if status=='OUT': counts['out']+=1; continue
+            lines=probabilities[probabilities['game_id'].eq(game)&probabilities['player_id'].eq(player)]
+            f=features[features['game_id'].eq(game)&features['player_id'].eq(player)]
+            minutes=f.iloc[0].get('projected_minutes_baseline',float('nan')) if len(f) else float('nan')
+            result=calculate_all(game,player,lines,minutes,points,TARGETS)
+            values[key(game,player)]=result; counts['attempted']+=1
+            if result['method']!='Provisional calibrated': counts['fallback']+=1
+            for target,value in result['predictions'].items():
+                if target in ('dd','td'): continue
+                r=record('NBA',game,player,target,value,p['player_name'],p['team_name'],p['display_position'],g['tipoff'],f"{g['away_team']} @ {g['home_team']}")
+                if r: records.append(r)
+    return values,records,counts
+
+def main():
+    parser=argparse.ArgumentParser();parser.add_argument('sport',choices=['NFL','NBA']);parser.add_argument('--force',action='store_true');args=parser.parse_args()
+    sport=args.sport; rev=revision(sport)
+    if not args.force and snapshot(sport) is not None:
+        print(sport,'shared snapshot already current');return
+    values,records,counts=(nfl if sport=='NFL' else nba)()
+    if len({(r['game_id'],r['player_id'],r['target']) for r in records})!=len(records): raise RuntimeError('Duplicate projection keys')
+    publish(sport,rev,values,records,counts)
+    print(sport,'PUBLISHED',len(records),'numeric projections',counts,flush=True)
+if __name__=='__main__': main()

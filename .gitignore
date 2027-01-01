@@ -20,8 +20,18 @@ data/
 *.duckdb.wal
 *.parquet
 
+*.db
+*.db.wal
+*.pkl
+
+# Model artifacts and large generated research datasets (manifests/CSV reports stay tracked)
+*.joblib
+research_datasets/
+
 # Backups and logs
 backups/
+*.bak
+*.tmp
 logs/
 reports/
 *.log

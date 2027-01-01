@@ -1,13 +1,14 @@
 
 from database import (
     DB_PATH,
-    get_connection,
+    get_read_connection,
     initialize_database
 )
 
 from sync_data import sync_data
 from sync_statistics import sync_statistics
 from sync_players import sync_players
+from prediction_pipeline import capture_weekly_prediction_snapshot
 from clean_historical import clean_historical
 from validate_data import validate_data
 from sync_rosters import sync_rosters
@@ -27,7 +28,7 @@ def database_ready():
     if not DB_PATH.exists():
         return False
 
-    with get_connection() as conn:
+    with get_read_connection() as conn:
 
         tables = conn.execute(
             "SHOW TABLES"
@@ -74,6 +75,11 @@ def bootstrap_database():
             "Database initialization incomplete."
         )
 
+    snapshot = capture_weekly_prediction_snapshot()
+    print(
+        "Prediction inputs snapshotted: "
+        f"{snapshot.snapshot_id} ({snapshot.feature_rows} feature rows)."
+    )
     print("Database initialization complete.")
 
 

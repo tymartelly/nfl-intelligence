@@ -1,9 +1,11 @@
 from dataclasses import asdict
 import json
+import pandas as pd
 
 from simulation.models import GameBoxScore, TeamBoxScore
 from simulation.statistics import StatisticsAccumulator
 from simulation.validation import assert_valid_game
+from version import VERSION
 
 
 def format_team(team: TeamBoxScore) -> list[str]:
@@ -140,5 +142,48 @@ def box_score_to_json(game: GameBoxScore) -> str:
     )
 
     data["simulation_type"] = "synthetic"
+    data["simulation_metadata"] = {
+        "simulation_type": "synthetic",
+        "random_seed": game.seed,
+        "model_version": "football-simulation-v1",
+        "software_version": VERSION,
+        "inputs": "Fictional teams and synthetic player statistics only.",
+        "precision_note": (
+            "The deterministic seed supports reproducibility; it does not "
+            "measure real-world predictive accuracy."
+        ),
+    }
 
     return json.dumps(data, indent=4)
+
+
+def box_score_to_csv(game: GameBoxScore) -> str:
+    """Export synthetic player and team totals with run metadata."""
+
+    assert_valid_game(game)
+    rows = []
+    for team in (game.away, game.home):
+        metadata = {
+            "simulation_type": "synthetic",
+            "random_seed": game.seed,
+            "model_version": "football-simulation-v1",
+            "software_version": VERSION,
+            "team": team.team,
+        }
+        rows.append({
+            **metadata,
+            "record_type": "team",
+            "player": None,
+            "position": None,
+            **StatisticsAccumulator.team_totals(team),
+        })
+        for player in team.players:
+            player_values = asdict(player)
+            rows.append({
+                **metadata,
+                "record_type": "player",
+                "player": player.name,
+                "position": player.position,
+                **player_values,
+            })
+    return pd.DataFrame(rows).to_csv(index=False)

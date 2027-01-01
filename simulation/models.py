@@ -69,3 +69,4 @@ class GameBoxScore:
     home: TeamBoxScore
 
     overtime: bool = False
+    seed: int | None = None

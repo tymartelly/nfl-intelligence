@@ -9,6 +9,8 @@ from data_freshness import (
     classify_freshness,
     fetch_nflverse_workflow_status,
     fetch_provider_update_timestamp,
+    get_local_dataset_metadata,
+    record_dataset_freshness,
 )
 from database import (
     get_connection,
@@ -97,6 +99,74 @@ def test_current_delayed_and_stale_classification():
         "success",
         now=now,
     ) == "stale"
+
+
+def test_recorded_retrieval_preserves_checked_provider_metadata(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.setattr(database, "DB_PATH", tmp_path / "freshness.duckdb")
+    initialize_database()
+    now = datetime.now(timezone.utc).isoformat()
+
+    record_dataset_freshness(
+        "ngs_test",
+        now,
+        provider_timestamp=now,
+        workflow_status="success",
+    )
+    refreshed = record_dataset_freshness(
+        "ngs_test",
+        now,
+        latest_season=2026,
+        latest_week=14,
+    )
+
+    assert refreshed["provider_updated_at"] == now
+    assert refreshed["workflow_status"] == "success"
+
+
+def test_freshness_week_uses_completed_regular_season_coverage(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.setattr(database, "DB_PATH", tmp_path / "coverage.duckdb")
+    initialize_database()
+    with get_connection() as conn:
+        conn.execute("""
+            CREATE TABLE schedules (
+                season INTEGER, week INTEGER, game_type VARCHAR,
+                home_score INTEGER, away_score INTEGER
+            )
+        """)
+        conn.execute("""
+            INSERT INTO schedules VALUES
+                (2026, 14, 'REG', 20, 17),
+                (2026, 18, 'REG', NULL, NULL),
+                (2026, 22, 'POST', 24, 21),
+                (2025, 18, 'REG', 20, 17)
+        """)
+        for table_name in ("team_stats", "player_stats"):
+            conn.execute(
+                f"CREATE TABLE {table_name} "
+                "(season INTEGER, week INTEGER, season_type VARCHAR)"
+            )
+            conn.execute(
+                f"INSERT INTO {table_name} VALUES "
+                "(2026, 14, 'REG'), (2026, 22, 'POST'), "
+                "(2025, 18, 'REG')"
+            )
+        conn.execute("CREATE TABLE rosters (season INTEGER)")
+
+    metadata = {
+        row["dataset"]: row
+        for row in get_local_dataset_metadata()
+    }
+
+    assert metadata["schedules"]["latest_season"] == 2026
+    assert metadata["schedules"]["latest_week"] == 14
+    assert metadata["team_stats"]["latest_week"] == 14
+    assert metadata["player_stats"]["latest_week"] == 14
 
 
 def test_failed_statistics_update_preserves_existing_records(
