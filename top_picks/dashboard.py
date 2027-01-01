@@ -33,6 +33,12 @@ def _pick_input_signature(root=None):
         / "nba13_working_database.json",
         base / "data" / "nba" / "reports"
         / "nba13_preview_latest.json",
+        base / "data" / "top_picks" / "shared"
+        / "nfl_freshness.json",
+        base / "data" / "nba" / "automation"
+        / "latest_normalized_injuries.json",
+        base / "data" / "nba" / "automation"
+        / "latest_injury_download.json",
         base / "data" / "top_picks" / "existing_projections",
     ]
 
@@ -47,6 +53,20 @@ def _pick_input_signature(root=None):
                 base_dir=base,
             )
         )
+
+    injury_report = inputs[5]
+    if injury_report.is_file():
+        report = json.loads(
+            injury_report.read_text(encoding="utf-8-sig")
+        )
+        availability_file = report.get("availability_file")
+        if availability_file:
+            inputs.append(
+                resolve_portable_path(
+                    availability_file,
+                    base_dir=base,
+                )
+            )
 
     from database import CURRENT_DB_PATH
 

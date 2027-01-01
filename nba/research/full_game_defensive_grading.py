@@ -1,5 +1,4 @@
 
-from pathlib import Path
 from datetime import date
 import hashlib
 import json
@@ -10,8 +9,9 @@ import numpy as np
 from nba.research.defensive_grading import (
     get_grade,
 )
+from nba.config import BASE_DIR, resolve_portable_path
 
-ROOT = Path("data/nba/defensive_matchups")
+ROOT = BASE_DIR / "data" / "nba" / "defensive_matchups"
 
 POSITIONS = {"PG", "SG", "SF", "PF", "C"}
 
@@ -60,7 +60,7 @@ def load_full_game_dvp(game_date):
             "Defensive rankings are stale for this matchup."
         )
 
-    file = Path(manifest["data_file"])
+    file = resolve_portable_path(manifest["data_file"])
 
     digest = hashlib.sha256(
         file.read_bytes()

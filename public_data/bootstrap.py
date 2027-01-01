@@ -10,8 +10,10 @@ import hashlib
 import json
 import os
 import shutil
+import threading
 import urllib.request
 from pathlib import Path
+from uuid import uuid4
 
 from public_data.common import ASSET_TARGETS, MANIFEST_NAME, REPO, RELEASE_TAG, ROOT
 
@@ -19,25 +21,46 @@ BASE_URL = f"https://github.com/{REPO}/releases/download/{RELEASE_TAG}"
 MARKER = ROOT / "data" / "public_cache" / "installed.json"
 NBA_TARGET = ROOT / ASSET_TARGETS["nba_working.duckdb"]
 NBA_POINTER = ROOT / ASSET_TARGETS["nba13_working_database.json"]
+_REPLACE_LOCK = threading.Lock()
 
 
 def _should_run() -> bool:
     return os.name != "nt" or os.environ.get("PROPTHEORY_BOOTSTRAP") == "1"
 
 
+def _replace(source: Path, destination: Path) -> None:
+    with _REPLACE_LOCK:
+        source.replace(destination)
+
+
 def _fetch(name: str, dest: Path) -> None:
-    tmp = dest.with_suffix(dest.suffix + ".part")
     dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(
+        f".{dest.name}.{uuid4().hex}.part"
+    )
     try:
         with urllib.request.urlopen(
             f"{BASE_URL}/{name}",
             timeout=600,
         ) as response, open(tmp, "wb") as out:
             shutil.copyfileobj(response, out, length=1024 * 1024)
-        tmp.replace(dest)
+        _replace(tmp, dest)
     finally:
         if tmp.exists():
             tmp.unlink()
+
+
+def _atomic_write(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(
+        f".{path.name}.{uuid4().hex}.part"
+    )
+    try:
+        temporary.write_text(content, encoding="utf-8")
+        _replace(temporary, path)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
 
 
 def _sha256(path: Path) -> str:
@@ -59,9 +82,10 @@ def _rewrite_pointer() -> None:
         database_path = ROOT / database_path
     if database_path.resolve() != NBA_TARGET.resolve():
         pointer["database"] = str(NBA_TARGET)
-        temporary = NBA_POINTER.with_suffix(NBA_POINTER.suffix + ".tmp")
-        temporary.write_text(json.dumps(pointer, indent=2), encoding="utf-8")
-        temporary.replace(NBA_POINTER)
+        _atomic_write(
+            NBA_POINTER,
+            json.dumps(pointer, indent=2),
+        )
 
 
 def _rebase_nba_snapshot() -> None:
@@ -77,9 +101,7 @@ def _rebase_nba_snapshot() -> None:
     ).hexdigest()
     snapshot["revision"] = revision
 
-    temporary = snapshot_path.with_suffix(snapshot_path.suffix + ".tmp")
-    temporary.write_text(json.dumps(snapshot), encoding="utf-8")
-    temporary.replace(snapshot_path)
+    _atomic_write(snapshot_path, json.dumps(snapshot))
 
 
 def ensure_public_data() -> bool:
@@ -110,12 +132,15 @@ def ensure_public_data() -> bool:
         return False
 
     staged_assets = []
+    install_id = uuid4().hex
     try:
         for name, entry in manifest["assets"].items():
             target = ROOT / ASSET_TARGETS[name]
             if target.exists() and _sha256(target) == entry["sha256"]:
                 continue
-            staged = target.with_suffix(target.suffix + ".download")
+            staged = target.with_name(
+                f".{target.name}.{install_id}.download"
+            )
             _fetch(name, staged)
             if _sha256(staged) != entry["sha256"]:
                 staged.unlink()
@@ -131,10 +156,12 @@ def ensure_public_data() -> bool:
 
     for staged, target in staged_assets:
         target.parent.mkdir(parents=True, exist_ok=True)
-        staged.replace(target)
+        _replace(staged, target)
 
     _rewrite_pointer()
     _rebase_nba_snapshot()
-    MARKER.parent.mkdir(parents=True, exist_ok=True)
-    MARKER.write_text(json.dumps({"manifest": manifest_digest}), encoding="utf-8")
+    _atomic_write(
+        MARKER,
+        json.dumps({"manifest": manifest_digest}),
+    )
     return True

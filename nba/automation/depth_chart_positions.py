@@ -5,7 +5,9 @@ from pathlib import Path
 
 import pandas as pd
 
-ROOT = Path("data/nba/depth_charts")
+from nba.config import BASE_DIR, resolve_portable_path
+
+ROOT = BASE_DIR / "data" / "nba" / "depth_charts"
 POSITIONS = ("PG", "SG", "SF", "PF", "C")
 
 
@@ -38,13 +40,21 @@ def load_positions(database_sha256):
         == database_sha256.lower()
     ), "Depth charts and official roster snapshots differ."
 
-    folder = Path(report["output_directory"])
+    folder = resolve_portable_path(report["output_directory"])
 
     position_file = folder / "player_positions.csv"
 
     assert hashlib.sha256(
         position_file.read_bytes()
     ).hexdigest() == report["position_file_sha256"]
+
+    for filename, expected in report.get(
+        "runtime_asset_sha256", {}
+    ).items():
+        path = folder / filename
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == expected, (
+            f"NBA depth-chart asset checksum mismatch: {path}"
+        )
 
     players = pd.read_csv(position_file)
 

@@ -26,6 +26,7 @@ from unittest.mock import patch
 
 import duckdb
 
+from nba.config import resolve_portable_path
 from public_data.common import (
     ASSET_TARGETS,
     MANIFEST_NAME,
@@ -120,6 +121,22 @@ FROZEN_NFL_RUNTIME_FILES = {
     ]["files"]["injuries.csv"],
 }
 NBA_PREVIEW_PATH = ROOT / "data" / "nba" / "reports" / "nba13_preview_latest.json"
+NBA_DEPTH_CHART_REPORT_PATH = (
+    ROOT / "data" / "nba" / "depth_charts" / "latest_candidate.json"
+)
+NBA_INJURY_REPORT_PATH = (
+    ROOT / "data" / "nba" / "automation" / "latest_normalized_injuries.json"
+)
+NBA_INJURY_DOWNLOAD_PATH = (
+    ROOT / "data" / "nba" / "automation" / "latest_injury_download.json"
+)
+NBA_FULL_GAME_DVP_REPORT_PATH = (
+    ROOT / "data" / "nba" / "defensive_matchups" / "latest_candidate.json"
+)
+NBA_DEPTH_CHART_PUBLIC_DIR = "data/nba/depth_charts/public_assets/current"
+NBA_INJURY_PUBLIC_DIR = (
+    "data/nba/automation/normalized_injuries/public_assets/current"
+)
 NBA_PREVIEW_ASSETS = {
     "candidates": ("nba_preview_candidates.csv", "candidates.csv"),
     "features": ("nba_preview_features.csv", "features.csv"),
@@ -317,6 +334,182 @@ def _read_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
+def _validate_nba_runtime_sources(pointer: dict) -> dict:
+    depth_report = _read_json(NBA_DEPTH_CHART_REPORT_PATH)
+    if (
+        depth_report.get("season") != "2026-27"
+        or depth_report.get("status") != "DEPTH_CHART_COLLECTION_COMPLETE"
+        or depth_report.get("teams_collected") != 30
+    ):
+        raise RuntimeError("NBA depth-chart snapshot is not a complete 2026-27 report.")
+    if depth_report.get("database_sha256", "").lower() != pointer[
+        "database_sha256"
+    ].lower():
+        raise RuntimeError(
+            "NBA depth-chart report does not match the active database pointer."
+        )
+    depth_directory = resolve_portable_path(
+        depth_report["output_directory"],
+        base_dir=ROOT,
+    )
+    depth_files = {
+        "player_positions.csv": depth_directory / "player_positions.csv",
+        "espn_rosters.csv": depth_directory / "espn_rosters.csv",
+        "espn_depth_charts.csv": depth_directory / "espn_depth_charts.csv",
+    }
+    for path in depth_files.values():
+        if not path.is_file():
+            raise FileNotFoundError(f"NBA depth-chart asset is missing: {path}")
+    if sha256(depth_files["player_positions.csv"]).lower() != depth_report.get(
+        "position_file_sha256", ""
+    ).lower():
+        raise RuntimeError("NBA player-position checksum does not match its report.")
+
+    injury_report = _read_json(NBA_INJURY_REPORT_PATH)
+    if (
+        injury_report.get("season") != "2026-27"
+        or injury_report.get("status") != "OFFICIAL_INJURY_NORMALIZATION_PASS"
+    ):
+        raise RuntimeError("NBA injury snapshot is not a complete 2026-27 report.")
+    if injury_report.get("database_sha256", "").lower() != pointer[
+        "database_sha256"
+    ].lower():
+        raise RuntimeError(
+            "NBA injury report does not match the active database pointer."
+        )
+    injury_download = _read_json(NBA_INJURY_DOWNLOAD_PATH)
+    if (
+        injury_download.get("season") != "2026-27"
+        or injury_download.get("sha256", "").lower()
+        != injury_report.get("source_sha256", "").lower()
+    ):
+        raise RuntimeError("NBA injury report and source download do not match.")
+
+    availability_path = resolve_portable_path(
+        injury_report["availability_file"],
+        base_dir=ROOT,
+    )
+    injury_pdf_path = resolve_portable_path(
+        injury_download["pdf"],
+        base_dir=ROOT,
+    )
+    for path in (availability_path, injury_pdf_path):
+        if not path.is_file():
+            raise FileNotFoundError(f"NBA injury runtime asset is missing: {path}")
+    if sha256(availability_path).lower() != injury_report.get(
+        "availability_sha256", ""
+    ).lower():
+        raise RuntimeError("NBA availability checksum does not match its report.")
+    if sha256(injury_pdf_path).lower() != injury_download["sha256"].lower():
+        raise RuntimeError("NBA injury PDF checksum does not match its download report.")
+
+    dvp_report = _read_json(NBA_FULL_GAME_DVP_REPORT_PATH)
+    if (
+        dvp_report.get("season") != "2026-27"
+        or dvp_report.get("status") != "FULL_GAME_DVP_COLLECTED"
+        or dvp_report.get("rows") != 1050
+    ):
+        raise RuntimeError("NBA defensive-matchup snapshot is not a complete report.")
+    dvp_path = resolve_portable_path(
+        dvp_report["data_file"],
+        base_dir=ROOT,
+    )
+    if not dvp_path.is_file():
+        raise FileNotFoundError(f"NBA defensive-matchup data is missing: {dvp_path}")
+    if sha256(dvp_path).lower() != dvp_report.get(
+        "data_sha256", ""
+    ).lower():
+        raise RuntimeError("NBA defensive-matchup checksum does not match its report.")
+
+    return {
+        "depth_chart_report": depth_report,
+        "depth_chart_files": depth_files,
+        "injury_report": injury_report,
+        "injury_download": injury_download,
+        "availability_path": availability_path,
+        "injury_pdf_path": injury_pdf_path,
+        "dvp_report": dvp_report,
+        "dvp_path": dvp_path,
+    }
+
+
+def _add_nba_runtime_assets(
+    sources: dict,
+    entries: dict,
+    public_database_sha256: str,
+) -> None:
+    runtime = sources["nba_runtime"]
+    source_database_sha256 = sources["pointer"]["database_sha256"]
+
+    depth_report = dict(runtime["depth_chart_report"])
+    if depth_report["database_sha256"].lower() != source_database_sha256.lower():
+        raise RuntimeError("NBA depth-chart source database changed before export.")
+    depth_report["source_database_sha256"] = source_database_sha256
+    depth_report["database_sha256"] = public_database_sha256
+    depth_report["output_directory"] = NBA_DEPTH_CHART_PUBLIC_DIR
+    depth_report["runtime_asset_sha256"] = {}
+    for asset_name, filename in (
+        ("nba_depth_chart_positions.csv", "player_positions.csv"),
+        ("nba_depth_chart_rosters.csv", "espn_rosters.csv"),
+        ("nba_depth_chart_charts.csv", "espn_depth_charts.csv"),
+    ):
+        source = runtime["depth_chart_files"][filename]
+        shutil.copyfile(source, EXPORT_DIR / asset_name)
+        depth_report["runtime_asset_sha256"][filename] = sha256(source)
+        entries[asset_name] = {"kind": "runtime-data"}
+    (EXPORT_DIR / "nba_depth_chart_latest.json").write_text(
+        json.dumps(depth_report, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    entries["nba_depth_chart_latest.json"] = {"kind": "runtime-report"}
+
+    injury_report = dict(runtime["injury_report"])
+    if injury_report["database_sha256"].lower() != source_database_sha256.lower():
+        raise RuntimeError("NBA injury source database changed before export.")
+    injury_report["source_database_sha256"] = source_database_sha256
+    injury_report["database_sha256"] = public_database_sha256
+    injury_report["directory"] = NBA_INJURY_PUBLIC_DIR
+    injury_report["availability_file"] = ASSET_TARGETS[
+        "nba_injury_availability.csv"
+    ]
+    shutil.copyfile(
+        runtime["availability_path"],
+        EXPORT_DIR / "nba_injury_availability.csv",
+    )
+    entries["nba_injury_availability.csv"] = {"kind": "runtime-data"}
+    (EXPORT_DIR / "nba_latest_normalized_injuries.json").write_text(
+        json.dumps(injury_report, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    entries["nba_latest_normalized_injuries.json"] = {"kind": "runtime-report"}
+
+    injury_download = dict(runtime["injury_download"])
+    injury_download["pdf"] = ASSET_TARGETS["nba_injury_report_pdf.pdf"]
+    shutil.copyfile(
+        runtime["injury_pdf_path"],
+        EXPORT_DIR / "nba_injury_report_pdf.pdf",
+    )
+    entries["nba_injury_report_pdf.pdf"] = {"kind": "runtime-source"}
+    (EXPORT_DIR / "nba_latest_injury_download.json").write_text(
+        json.dumps(injury_download, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    entries["nba_latest_injury_download.json"] = {"kind": "runtime-report"}
+
+    dvp_report = dict(runtime["dvp_report"])
+    dvp_report["data_file"] = ASSET_TARGETS["nba_full_game_dvp.csv"]
+    shutil.copyfile(
+        runtime["dvp_path"],
+        EXPORT_DIR / "nba_full_game_dvp.csv",
+    )
+    entries["nba_full_game_dvp.csv"] = {"kind": "runtime-data"}
+    (EXPORT_DIR / "nba_full_game_dvp_latest.json").write_text(
+        json.dumps(dvp_report, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    entries["nba_full_game_dvp_latest.json"] = {"kind": "runtime-report"}
+
+
 def _prediction_snapshot(
     path: Path,
     sport: str,
@@ -386,6 +579,7 @@ def _validate_local_sources(validate_nfl_revision: bool = True) -> dict:
         raise FileNotFoundError(f"NBA schedule response missing: {schedule_path}")
     if sha256(schedule_path).lower() != schedule_entry["sha256"].lower():
         raise RuntimeError("NBA schedule response hash does not match its manifest.")
+    nba_runtime = _validate_nba_runtime_sources(pointer)
 
     preview = _read_json(NBA_PREVIEW_PATH)
     if preview.get("season") != "2026-27" or preview.get("status") != (
@@ -465,6 +659,7 @@ def _validate_local_sources(validate_nfl_revision: bool = True) -> dict:
         "core_manifest": core_manifest,
         "schedule_entry": schedule_entry,
         "schedule_path": schedule_path,
+        "nba_runtime": nba_runtime,
         "reports": reports,
         "static_reports": static_reports,
     }
@@ -760,6 +955,11 @@ def _update_existing_nba_assets(sources: dict, entries: dict) -> None:
         ("nba13_preview_latest.json", "snapshot-pointer"),
     ):
         entries[name] = {"kind": kind}
+    _add_nba_runtime_assets(
+        sources,
+        entries,
+        public_pointer["database_sha256"],
+    )
 
 
 def build_frozen_week16_assets() -> dict:
@@ -829,6 +1029,14 @@ def build_frozen_week16_assets() -> dict:
         ]["completed_games"],
         "prediction_published_at": original_snapshot["published_at"],
         "prediction_exported_at": original_snapshot["exported_at"],
+        "prediction_record_count": len(original_snapshot["records"]),
+        "prediction_records_sha256": hashlib.sha256(
+            json.dumps(
+                original_snapshot["records"],
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest(),
         "prediction_revision": revision,
         "notice": notice,
     }
@@ -966,6 +1174,12 @@ def build_assets() -> dict:
             EXPORT_DIR / asset_name,
         )
         entries[asset_name] = {"kind": "report"}
+
+    _add_nba_runtime_assets(
+        sources,
+        entries,
+        public_pointer["database_sha256"],
+    )
 
     for name in ("nfl.json", "nba.json"):
         shutil.copyfile(SOURCES[name], EXPORT_DIR / name)

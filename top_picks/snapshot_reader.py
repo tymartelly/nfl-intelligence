@@ -180,7 +180,19 @@ def load_combined_projections():
             nfl_path.read_text(encoding="utf-8-sig")
         )
 
-        if nfl_snapshot.get("revision") == revision("NFL"):
+        freshness_path = Path(
+            "data/top_picks/shared/nfl_freshness.json"
+        )
+        freshness = (
+            json.loads(freshness_path.read_text(encoding="utf-8-sig"))
+            if freshness_path.exists()
+            else {}
+        )
+        verified_frozen = _matches_frozen_nfl_freshness(
+            nfl_snapshot,
+            freshness,
+        )
+        if verified_frozen or nfl_snapshot.get("revision") == revision("NFL"):
             for item in nfl_snapshot.get("records", []):
                 record = dict(item)
                 record.setdefault(
@@ -195,13 +207,54 @@ def load_combined_projections():
     return list(records.values())
 
 
+def _index_history_by_player(history):
+    indexed = history.copy()
+    indexed["_player_key"] = indexed["player_id"].astype(str)
+    indexed["_game_date"] = pd.to_datetime(indexed["game_date"])
+    return {
+        player_id: rows
+        for player_id, rows in indexed.groupby(
+            "_player_key",
+            sort=False,
+        )
+    }
+
+
+def _matches_frozen_nfl_freshness(snapshot, freshness):
+    records = snapshot.get("records")
+    if (
+        snapshot.get("sport") != "NFL"
+        or snapshot.get("complete") is not True
+        or freshness.get("status") != "FROZEN_WEEK16"
+        or not isinstance(records, list)
+        or len(records) != freshness.get("prediction_record_count")
+        or snapshot.get("published_at")
+        != freshness.get("prediction_published_at")
+        or (
+            snapshot.get("exported_at") is not None
+            and snapshot.get("exported_at")
+            != freshness.get("prediction_exported_at")
+        )
+    ):
+        return False
+
+    digest = hashlib.sha256(
+        json.dumps(
+            records,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+    return digest == freshness.get("prediction_records_sha256")
+
+
 def load_saved_picks():
 
     records = load_combined_projections()
 
     picks = []
     warnings = []
-    histories = {}
+    history_by_player = {}
 
     now = pd.Timestamp.now(tz="UTC")
 
@@ -217,7 +270,9 @@ def load_saved_picks():
             continue
 
         try:
-            histories[sport] = loader()
+            history_by_player[sport] = _index_history_by_player(
+                loader()
+            )
         except Exception as exc:
             warnings.append(f"{sport} history: {exc}")
 
@@ -226,7 +281,7 @@ def load_saved_picks():
         try:
             sport = record["sport"]
 
-            if sport not in histories:
+            if sport not in history_by_player:
                 continue
 
             start = pd.Timestamp(record["start"])
@@ -252,36 +307,37 @@ def load_saved_picks():
             if column is None:
                 continue
 
-            history = histories[sport]
-
             team = record["team"]
 
             if sport == "NFL":
                 from team_identity import normalize_team
                 team = normalize_team(team)
 
-            player_history = history[
-                history["player_id"].astype(str).eq(
-                    record["player_id"]
-                )
-                & pd.to_datetime(history["game_date"]).lt(
-                    pd.Timestamp(
-                        start.tz_convert(
-                            "America/New_York"
-                        ).date()
-                    )
-                )
-            ].copy()
+            player_history = history_by_player[sport].get(
+                record["player_id"]
+            )
+            if player_history is None:
+                continue
+
+            cutoff = pd.Timestamp(
+                start.tz_convert("America/New_York").date()
+            )
 
             # Require ten consecutive appearances
             # with the player's current team.
-            prior = player_history.tail(10).copy()
+            prior = player_history[
+                player_history["_game_date"].lt(cutoff)
+            ].tail(10).copy()
 
             if len(prior) != 10:
                 continue
 
             if not prior["team"].eq(team).all():
                 continue
+
+            prior = prior.drop(
+                columns=["_player_key", "_game_date"]
+            )
 
             if sport == "NBA":
                 from nba.automation.availability import get_availability

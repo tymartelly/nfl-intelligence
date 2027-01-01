@@ -1,11 +1,51 @@
 import json
+from functools import lru_cache
 from pathlib import Path
 
 import pandas as pd
 
 from nba.automation.injury_sync import fingerprint
+from nba.config import BASE_DIR, resolve_portable_path
 
-ROOT = Path("data/nba/automation")
+ROOT = BASE_DIR / "data" / "nba" / "automation"
+
+
+@lru_cache(maxsize=8)
+def _read_availability(path: str, modified_ns: int, size: int):
+    frame = pd.read_csv(
+        Path(path),
+        dtype={"game_id": str},
+    )
+
+    if "team_id" not in frame.columns:
+        required = {
+            "team",
+            "home",
+            "away",
+            "home_team_id",
+            "away_team_id",
+        }
+        assert required.issubset(frame.columns), (
+            f"Missing team fields: {required - set(frame.columns)}"
+        )
+
+        frame["team_id"] = pd.Series(
+            pd.NA,
+            index=frame.index,
+            dtype="Int64",
+        )
+        home = frame["team"].eq(frame["home"])
+        away = frame["team"].eq(frame["away"])
+        assert not (home & away).any()
+        frame.loc[home, "team_id"] = pd.to_numeric(
+            frame.loc[home, "home_team_id"]
+        ).astype("Int64")
+        frame.loc[away, "team_id"] = pd.to_numeric(
+            frame.loc[away, "away_team_id"]
+        ).astype("Int64")
+        assert frame["team_id"].notna().all()
+
+    return frame
 
 
 def get_availability(game_id, player_id, team_id):
@@ -49,51 +89,18 @@ def get_availability(game_id, player_id, team_id):
     if now - published > pd.Timedelta(minutes=30):
         return "STALE"
 
-    path = Path(report["availability_file"])
+    path = resolve_portable_path(report["availability_file"])
 
     assert fingerprint(path.read_bytes()) == (
         report["availability_sha256"]
     )
 
-    frame = pd.read_csv(
-        path,
-        dtype={"game_id": str},
+    stat = path.stat()
+    frame = _read_availability(
+        str(path),
+        stat.st_mtime_ns,
+        stat.st_size,
     )
-
-    if "team_id" not in frame.columns:
-
-        required = {
-            "team",
-            "home",
-            "away",
-            "home_team_id",
-            "away_team_id",
-        }
-
-        assert required.issubset(frame.columns), (
-            f"Missing team fields: {required - set(frame.columns)}"
-        )
-
-        frame["team_id"] = pd.Series(
-            pd.NA,
-            index=frame.index,
-            dtype="Int64",
-        )
-
-        home = frame["team"].eq(frame["home"])
-        away = frame["team"].eq(frame["away"])
-
-        assert not (home & away).any()
-
-        frame.loc[home, "team_id"] = pd.to_numeric(
-            frame.loc[home, "home_team_id"]
-        ).astype("Int64")
-
-        frame.loc[away, "team_id"] = pd.to_numeric(
-            frame.loc[away, "away_team_id"]
-        ).astype("Int64")
-
-        assert frame["team_id"].notna().all()
 
     matches = frame[
         frame["game_id"].eq(str(game_id))

@@ -1,5 +1,8 @@
+import io
 import hashlib
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import duckdb
@@ -204,6 +207,219 @@ def test_public_bootstrap_rewrites_only_a_hash_verified_nba_pointer(
     assert pointer["database_sha256"] == hashlib.sha256(
         database_path.read_bytes()
     ).hexdigest()
+
+
+def test_nba_runtime_assets_are_rebased_without_mutating_sources(
+    tmp_path,
+    monkeypatch,
+):
+    source_hash = "a" * 64
+    public_hash = "b" * 64
+    runtime_dir = tmp_path / "source"
+    depth_dir = runtime_dir / "depth"
+    depth_dir.mkdir(parents=True)
+    depth_files = {
+        "player_positions.csv": b"player_id,team_id\n1,2\n",
+        "espn_rosters.csv": b"espn_id,team_id\n3,2\n",
+        "espn_depth_charts.csv": b"espn_id,position\n3,PG\n",
+    }
+    for filename, payload in depth_files.items():
+        (depth_dir / filename).write_bytes(payload)
+
+    availability_path = runtime_dir / "availability.csv"
+    availability_path.write_bytes(b"game_id,status\n1,OUT\n")
+    injury_pdf_path = runtime_dir / "injury.pdf"
+    injury_pdf_path.write_bytes(b"official injury source")
+    dvp_path = runtime_dir / "dvp.csv"
+    dvp_path.write_bytes(b"opponent_id,position,target\n1,PG,pts\n")
+
+    depth_report = {
+        "database_sha256": source_hash,
+        "output_directory": r"C:\local\data\nba\depth_charts\snapshot",
+        "position_file_sha256": hashlib.sha256(
+            depth_files["player_positions.csv"]
+        ).hexdigest(),
+    }
+    injury_report = {
+        "database_sha256": source_hash,
+        "directory": r"C:\local\data\nba\automation\injuries",
+        "availability_file": r"C:\local\data\nba\automation\availability.csv",
+        "availability_sha256": hashlib.sha256(
+            availability_path.read_bytes()
+        ).hexdigest(),
+    }
+    injury_download = {
+        "pdf": r"C:\local\data\nba\automation\injury.pdf",
+        "sha256": hashlib.sha256(injury_pdf_path.read_bytes()).hexdigest(),
+    }
+    dvp_report = {
+        "data_file": r"C:\local\data\nba\defensive_matchups\dvp.csv",
+        "data_sha256": hashlib.sha256(dvp_path.read_bytes()).hexdigest(),
+        "approved_for_dashboard": False,
+    }
+    sources = {
+        "pointer": {"database_sha256": source_hash},
+        "nba_runtime": {
+            "depth_chart_report": depth_report,
+            "depth_chart_files": {
+                name: depth_dir / name for name in depth_files
+            },
+            "injury_report": injury_report,
+            "injury_download": injury_download,
+            "availability_path": availability_path,
+            "injury_pdf_path": injury_pdf_path,
+            "dvp_report": dvp_report,
+            "dvp_path": dvp_path,
+        },
+    }
+    export_dir = tmp_path / "public_export"
+    export_dir.mkdir()
+    monkeypatch.setattr(publisher, "EXPORT_DIR", export_dir)
+    entries = {}
+
+    publisher._add_nba_runtime_assets(sources, entries, public_hash)
+
+    exported_depth = json.loads(
+        (export_dir / "nba_depth_chart_latest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert exported_depth["database_sha256"] == public_hash
+    assert exported_depth["source_database_sha256"] == source_hash
+    assert exported_depth["output_directory"] == (
+        publisher.NBA_DEPTH_CHART_PUBLIC_DIR
+    )
+    assert exported_depth["position_file_sha256"] == (
+        depth_report["position_file_sha256"]
+    )
+    assert depth_report["database_sha256"] == source_hash
+
+    exported_injuries = json.loads(
+        (export_dir / "nba_latest_normalized_injuries.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    exported_download = json.loads(
+        (export_dir / "nba_latest_injury_download.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    exported_dvp = json.loads(
+        (export_dir / "nba_full_game_dvp_latest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert exported_injuries["database_sha256"] == public_hash
+    assert exported_injuries["availability_file"] == ASSET_TARGETS[
+        "nba_injury_availability.csv"
+    ]
+    assert exported_download["pdf"] == ASSET_TARGETS[
+        "nba_injury_report_pdf.pdf"
+    ]
+    assert exported_dvp["data_file"] == ASSET_TARGETS[
+        "nba_full_game_dvp.csv"
+    ]
+    assert exported_dvp["approved_for_dashboard"] is False
+    assert (export_dir / "nba_injury_report_pdf.pdf").read_bytes() == (
+        injury_pdf_path.read_bytes()
+    )
+    assert (export_dir / "nba_full_game_dvp.csv").read_bytes() == (
+        dvp_path.read_bytes()
+    )
+
+
+def test_public_bootstrap_fetch_is_safe_for_concurrent_writes(
+    tmp_path,
+    monkeypatch,
+):
+    barrier = threading.Barrier(2)
+    payload = b"published asset"
+
+    class SynchronizedResponse(io.BytesIO):
+        def read(self, size=-1):
+            barrier.wait(timeout=5)
+            return super().read(size)
+
+    monkeypatch.setattr(
+        bootstrap.urllib.request,
+        "urlopen",
+        lambda url, timeout: SynchronizedResponse(payload),
+    )
+    destination = tmp_path / "asset.bin"
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(
+            executor.map(
+                lambda _: bootstrap._fetch("asset.bin", destination),
+                range(2),
+            )
+        )
+
+    assert results == [None, None]
+    assert destination.read_bytes() == payload
+
+
+def test_public_bootstrap_concurrent_installs_use_isolated_staging_files(
+    tmp_path,
+    monkeypatch,
+):
+    root = tmp_path
+    target_path = root / "data" / "asset.bin"
+    payload = b"published asset"
+    manifest = {
+        "assets": {
+            "asset.bin": {
+                "sha256": hashlib.sha256(payload).hexdigest(),
+            },
+        },
+    }
+    manifest_bytes = json.dumps(manifest).encode("utf-8")
+    download_barrier = threading.Barrier(2)
+    hash_barrier = threading.Barrier(2)
+    real_sha256 = bootstrap._sha256
+
+    def fake_fetch(name, destination):
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if name == "manifest.json":
+            destination.write_bytes(manifest_bytes)
+            return
+        download_barrier.wait(timeout=5)
+        destination.write_bytes(payload)
+
+    def synchronized_sha256(path):
+        result = real_sha256(path)
+        if path.name.endswith(".download"):
+            hash_barrier.wait(timeout=5)
+        return result
+
+    monkeypatch.setattr(bootstrap, "_should_run", lambda: True)
+    monkeypatch.setattr(bootstrap, "ROOT", root)
+    monkeypatch.setattr(bootstrap, "MANIFEST_NAME", "manifest.json")
+    monkeypatch.setattr(
+        bootstrap,
+        "ASSET_TARGETS",
+        {"asset.bin": "data/asset.bin"},
+    )
+    monkeypatch.setattr(
+        bootstrap,
+        "MARKER",
+        root / "data" / "public_cache" / "installed.json",
+    )
+    monkeypatch.setattr(bootstrap, "_fetch", fake_fetch)
+    monkeypatch.setattr(bootstrap, "_sha256", synchronized_sha256)
+    monkeypatch.setattr(bootstrap, "_rewrite_pointer", lambda: None)
+    monkeypatch.setattr(bootstrap, "_rebase_nba_snapshot", lambda: None)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(
+            executor.map(
+                lambda _: bootstrap.ensure_public_data(),
+                range(2),
+            )
+        )
+
+    assert results == [True, True]
+    assert target_path.read_bytes() == payload
 
 
 def test_publish_restores_previous_manifest_when_upload_fails(

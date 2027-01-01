@@ -166,6 +166,9 @@ def resolve_report_paths(report, *, base_dir=None):
         "directory",
         "output_directory",
         "core_manifest",
+        "data_file",
+        "availability_file",
+        "pdf",
     ):
         value = resolved.get(key)
         if isinstance(value, str) and value:
