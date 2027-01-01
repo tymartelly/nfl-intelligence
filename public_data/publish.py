@@ -1096,7 +1096,14 @@ def upload(names: list[str], entries: dict) -> None:
     token = _github_token()
     release = _release(token)
     api = f"https://api.github.com/repos/{REPO}"
-    existing = _api("GET", f"{api}/releases/{release['id']}/assets", token) or []
+    existing = (
+        _api(
+            "GET",
+            f"{api}/releases/{release['id']}/assets?per_page=100",
+            token,
+        )
+        or []
+    )
     upload_base = (
         f"https://uploads.github.com/repos/{REPO}/releases/"
         f"{release['id']}/assets"
@@ -1120,8 +1127,15 @@ def upload(names: list[str], entries: dict) -> None:
                     "User-Agent": "proptheory-publish",
                 },
             )
-            with urllib.request.urlopen(request) as response:
-                response.read()
+            try:
+                with urllib.request.urlopen(request) as response:
+                    response.read()
+            except urllib.error.HTTPError as error:
+                detail = error.read(300).decode("utf-8", errors="replace")
+                raise RuntimeError(
+                    f"GitHub release upload for {name} failed: "
+                    f"{error.code} {detail}"
+                ) from error
         print(f"uploaded {name} ({path.stat().st_size} bytes)")
 
 
@@ -1145,9 +1159,21 @@ def main(force: bool = False, frozen_week16: bool = False) -> int:
         return 0
 
     manifest_path = EXPORT_DIR / MANIFEST_NAME
+    previous_manifest_bytes = (
+        manifest_path.read_bytes() if manifest_path.exists() else None
+    )
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    upload(changed, entries)
-    upload([MANIFEST_NAME], entries)
+    published = False
+    try:
+        upload(changed, entries)
+        upload([MANIFEST_NAME], entries)
+        published = True
+    finally:
+        if not published:
+            if previous_manifest_bytes is None:
+                manifest_path.unlink(missing_ok=True)
+            else:
+                manifest_path.write_bytes(previous_manifest_bytes)
     print("changed assets:", ", ".join(changed))
     return 0
 

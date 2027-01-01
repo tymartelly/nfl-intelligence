@@ -6,6 +6,7 @@ import duckdb
 import pytest
 
 import public_data.bootstrap as bootstrap
+import public_data.publish as publisher
 from public_data.common import ASSET_TARGETS
 from public_data.publish import (
     _prediction_snapshot,
@@ -203,3 +204,28 @@ def test_public_bootstrap_rewrites_only_a_hash_verified_nba_pointer(
     assert pointer["database_sha256"] == hashlib.sha256(
         database_path.read_bytes()
     ).hexdigest()
+
+
+def test_publish_restores_previous_manifest_when_upload_fails(
+    tmp_path,
+    monkeypatch,
+):
+    manifest_path = tmp_path / "manifest.json"
+    previous_manifest = b'{"published_at":"old","assets":{}}\n'
+    manifest_path.write_bytes(previous_manifest)
+    monkeypatch.setattr(publisher, "EXPORT_DIR", tmp_path)
+    monkeypatch.setattr(
+        publisher,
+        "build_frozen_week16_assets",
+        lambda: {"nfl.json": {"sha256": "new"}},
+    )
+
+    def fail_upload(names, entries):
+        raise RuntimeError("upload failed")
+
+    monkeypatch.setattr(publisher, "upload", fail_upload)
+
+    with pytest.raises(RuntimeError, match="upload failed"):
+        publisher.main(frozen_week16=True)
+
+    assert manifest_path.read_bytes() == previous_manifest
