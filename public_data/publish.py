@@ -895,20 +895,14 @@ def _verified_existing_assets() -> tuple[dict, dict]:
     return entries, previous
 
 
-def _update_existing_nba_assets(sources: dict, entries: dict) -> None:
-    nba_database = EXPORT_DIR / "nba_working.duckdb"
-    expected_digest = entries["nba_working.duckdb"].get("content_digest")
-    with tempfile.TemporaryDirectory(
-        prefix="nba-filter-check-",
-        dir=EXPORT_DIR,
-    ) as temp_name:
-        filtered = Path(temp_name) / "nba_working.duckdb"
-        filtered_copy(sources["nba_db"], filtered, SEASONS["NBA"])
-        if content_digest(filtered) != expected_digest:
-            raise RuntimeError(
-                "Existing filtered NBA database does not match the active "
-                "working-database pointer."
-            )
+def _build_nba_assets(sources: dict, entries: dict) -> None:
+    """Export the filtered NBA database, pointers, reports, and runtime assets."""
+
+    nba_target = EXPORT_DIR / "nba_working.duckdb"
+    nba_staging = EXPORT_DIR / "nba_working.duckdb.tmp"
+    stats = filtered_copy(sources["nba_db"], nba_staging, SEASONS["NBA"])
+    nba_staging.replace(nba_target)
+    entries["nba_working.duckdb"] = {"kind": "filtered", "stats": stats}
 
     public_core_manifest = dict(sources["core_manifest"])
     public_core_manifest["datasets"] = [
@@ -922,22 +916,21 @@ def _update_existing_nba_assets(sources: dict, entries: dict) -> None:
         json.dumps(public_core_manifest, indent=2) + "\n",
         encoding="utf-8",
     )
-    shutil.copyfile(
-        sources["schedule_path"],
-        EXPORT_DIR / "nba_core_schedule.json",
-    )
+    shutil.copyfile(sources["schedule_path"], EXPORT_DIR / "nba_core_schedule.json")
+    entries["nba_core_manifest.json"] = {"kind": "snapshot-pointer"}
+    entries["nba_core_schedule.json"] = {"kind": "snapshot"}
 
     public_pointer = dict(sources["pointer"])
-    public_pointer["database"] = ASSET_TARGETS["nba_working.duckdb"]
-    public_pointer["database_sha256"] = sha256(nba_database)
+    public_pointer["database"] = "data/nba/staging/nba_working.duckdb"
+    public_pointer["database_sha256"] = sha256(nba_target)
     public_pointer["core_manifest"] = ASSET_TARGETS["nba_core_manifest.json"]
     public_pointer["core_manifest_sha256"] = sha256(core_manifest_path)
     for field in ("protected_source", "protected_source_sha256"):
         public_pointer.pop(field, None)
     (EXPORT_DIR / "nba13_working_database.json").write_text(
-        json.dumps(public_pointer, indent=2) + "\n",
-        encoding="utf-8",
+        json.dumps(public_pointer, indent=2) + "\n", encoding="utf-8"
     )
+    entries["nba13_working_database.json"] = {"kind": "filtered-pointer"}
 
     public_preview = dict(sources["preview"])
     public_preview["directory"] = (
@@ -945,16 +938,36 @@ def _update_existing_nba_assets(sources: dict, entries: dict) -> None:
     )
     public_preview["database_sha256"] = public_pointer["database_sha256"]
     (EXPORT_DIR / "nba13_preview_latest.json").write_text(
-        json.dumps(public_preview, indent=2) + "\n",
-        encoding="utf-8",
+        json.dumps(public_preview, indent=2) + "\n", encoding="utf-8"
     )
-    for name, kind in (
-        ("nba_core_manifest.json", "snapshot-pointer"),
-        ("nba_core_schedule.json", "snapshot"),
-        ("nba13_working_database.json", "filtered-pointer"),
-        ("nba13_preview_latest.json", "snapshot-pointer"),
-    ):
-        entries[name] = {"kind": kind}
+    entries["nba13_preview_latest.json"] = {"kind": "snapshot-pointer"}
+
+    for key, (asset_name, filename) in NBA_PREVIEW_ASSETS.items():
+        shutil.copyfile(sources["preview_dir"] / filename, EXPORT_DIR / asset_name)
+        entries[asset_name] = {"kind": "snapshot"}
+
+    for report_name, (directory_name, files) in NBA_REPORT_FILES.items():
+        report, source_dir = sources["reports"][report_name]
+        public_report = dict(report)
+        public_report["output_directory"] = (
+            f"data/nba/reports/public_assets/{directory_name}"
+        )
+        (EXPORT_DIR / report_name).write_text(
+            json.dumps(public_report, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        entries[report_name] = {"kind": "report-pointer"}
+        for asset_name, filename in files:
+            shutil.copyfile(source_dir / filename, EXPORT_DIR / asset_name)
+            entries[asset_name] = {"kind": "report-data"}
+
+    for source_name, asset_name in NBA_STATIC_REPORTS.items():
+        shutil.copyfile(
+            sources["static_reports"][source_name],
+            EXPORT_DIR / asset_name,
+        )
+        entries[asset_name] = {"kind": "report"}
+
     _add_nba_runtime_assets(
         sources,
         entries,
@@ -974,16 +987,9 @@ def build_frozen_week16_assets() -> dict:
     _verify_frozen_nfl_sources(original_snapshot)
     revision = _compute_frozen_nfl_revision(original_snapshot)
 
-    exported_nba = _read_json(EXPORT_DIR / "nba.json")
-    local_nba = _read_json(SOURCES["nba.json"])
-    if (
-        exported_nba.get("records") != local_nba.get("records")
-        or exported_nba.get("published_at") != local_nba.get("published_at")
-    ):
-        raise RuntimeError(
-            "Existing NBA prediction export differs from the saved local snapshot."
-        )
-    _update_existing_nba_assets(sources, entries)
+    _build_nba_assets(sources, entries)
+    shutil.copyfile(SOURCES["nba.json"], EXPORT_DIR / "nba.json")
+    entries["nba.json"] = {"kind": "verbatim"}
 
     frozen_snapshot = _frozen_nfl_snapshot_payload(
         original_snapshot,
@@ -1075,6 +1081,8 @@ def build_frozen_week16_assets() -> dict:
         if "sha256" not in entry:
             entry["size"] = path.stat().st_size
             entry["sha256"] = sha256(path)
+        if name.endswith(".duckdb") and "content_digest" not in entry:
+            entry["content_digest"] = content_digest(path)
         if path.stat().st_size > MAX_RELEASE_ASSET_BYTES:
             raise RuntimeError(
                 f"{name} exceeds the 2 GiB GitHub release asset limit."
@@ -1105,81 +1113,7 @@ def build_assets() -> dict:
         staging.replace(target)
         entries[name] = {"kind": "filtered", "stats": stats}
 
-    nba_target = EXPORT_DIR / "nba_working.duckdb"
-    nba_staging = EXPORT_DIR / "nba_working.duckdb.tmp"
-    stats = filtered_copy(sources["nba_db"], nba_staging, SEASONS["NBA"])
-    nba_staging.replace(nba_target)
-    entries["nba_working.duckdb"] = {"kind": "filtered", "stats": stats}
-
-    public_core_manifest = dict(sources["core_manifest"])
-    public_core_manifest["datasets"] = [
-        {
-            **sources["schedule_entry"],
-            "path": ASSET_TARGETS["nba_core_schedule.json"],
-        }
-    ]
-    core_manifest_path = EXPORT_DIR / "nba_core_manifest.json"
-    core_manifest_path.write_text(
-        json.dumps(public_core_manifest, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    shutil.copyfile(sources["schedule_path"], EXPORT_DIR / "nba_core_schedule.json")
-    entries["nba_core_manifest.json"] = {"kind": "snapshot-pointer"}
-    entries["nba_core_schedule.json"] = {"kind": "snapshot"}
-
-    public_pointer = dict(sources["pointer"])
-    public_pointer["database"] = "data/nba/staging/nba_working.duckdb"
-    public_pointer["database_sha256"] = sha256(nba_target)
-    public_pointer["core_manifest"] = ASSET_TARGETS["nba_core_manifest.json"]
-    public_pointer["core_manifest_sha256"] = sha256(core_manifest_path)
-    for field in ("protected_source", "protected_source_sha256"):
-        public_pointer.pop(field, None)
-    (EXPORT_DIR / "nba13_working_database.json").write_text(
-        json.dumps(public_pointer, indent=2) + "\n", encoding="utf-8"
-    )
-    entries["nba13_working_database.json"] = {"kind": "filtered-pointer"}
-
-    public_preview = dict(sources["preview"])
-    public_preview["directory"] = (
-        "data/nba/reports/prospective_preview/current"
-    )
-    public_preview["database_sha256"] = public_pointer["database_sha256"]
-    (EXPORT_DIR / "nba13_preview_latest.json").write_text(
-        json.dumps(public_preview, indent=2) + "\n", encoding="utf-8"
-    )
-    entries["nba13_preview_latest.json"] = {"kind": "snapshot-pointer"}
-
-    for key, (asset_name, filename) in NBA_PREVIEW_ASSETS.items():
-        shutil.copyfile(sources["preview_dir"] / filename, EXPORT_DIR / asset_name)
-        entries[asset_name] = {"kind": "snapshot"}
-
-    for report_name, (directory_name, files) in NBA_REPORT_FILES.items():
-        report, source_dir = sources["reports"][report_name]
-        public_report = dict(report)
-        public_report["output_directory"] = (
-            f"data/nba/reports/public_assets/{directory_name}"
-        )
-        (EXPORT_DIR / report_name).write_text(
-            json.dumps(public_report, indent=2) + "\n",
-            encoding="utf-8",
-        )
-        entries[report_name] = {"kind": "report-pointer"}
-        for asset_name, filename in files:
-            shutil.copyfile(source_dir / filename, EXPORT_DIR / asset_name)
-            entries[asset_name] = {"kind": "report-data"}
-
-    for source_name, asset_name in NBA_STATIC_REPORTS.items():
-        shutil.copyfile(
-            sources["static_reports"][source_name],
-            EXPORT_DIR / asset_name,
-        )
-        entries[asset_name] = {"kind": "report"}
-
-    _add_nba_runtime_assets(
-        sources,
-        entries,
-        public_pointer["database_sha256"],
-    )
+    _build_nba_assets(sources, entries)
 
     for name in ("nfl.json", "nba.json"):
         shutil.copyfile(SOURCES[name], EXPORT_DIR / name)
