@@ -1145,6 +1145,11 @@ def previous_manifest() -> dict | None:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+# The NBA pointer records the exact file hash of this database, so it must be
+# re-uploaded whenever its bytes change, even when the logical content is equal.
+POINTER_REFERENCED_DATABASES = {"nba_working.duckdb"}
+
+
 def changed_assets(entries: dict, previous: dict | None) -> list[str]:
     if previous is None:
         return sorted(entries)
@@ -1152,7 +1157,11 @@ def changed_assets(entries: dict, previous: dict | None) -> list[str]:
     changed = []
     for name, entry in entries.items():
         prior = old.get(name, {})
-        key = "content_digest" if "content_digest" in entry else "sha256"
+        key = (
+            "content_digest"
+            if "content_digest" in entry and name not in POINTER_REFERENCED_DATABASES
+            else "sha256"
+        )
         if prior.get(key) != entry.get(key):
             changed.append(name)
     return sorted(changed)
@@ -1168,6 +1177,8 @@ def preserve_unchanged_database_hashes(
     old = previous.get("assets", {})
     for name, entry in entries.items():
         prior = old.get(name, {})
+        if name in POINTER_REFERENCED_DATABASES:
+            continue
         if "content_digest" in entry and prior.get(
             "content_digest"
         ) == entry["content_digest"]:

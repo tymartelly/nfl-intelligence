@@ -91,6 +91,25 @@ def test_prediction_snapshot_rejects_incomplete_export(tmp_path):
         _prediction_snapshot(path, "NFL", "current")
 
 
+def test_nba_database_reupload_follows_pointer_file_hash():
+    previous = {
+        "assets": {
+            "nba_working.duckdb": {"sha256": "old-file", "content_digest": "same"},
+            "nfl_current.duckdb": {"sha256": "nfl-old", "size": 1, "content_digest": "nfl-same"},
+        }
+    }
+    entries = {
+        "nba_working.duckdb": {"sha256": "new-file", "content_digest": "same"},
+        "nfl_current.duckdb": {"sha256": "nfl-new", "content_digest": "nfl-same"},
+    }
+
+    assert publisher.changed_assets(entries, previous) == ["nba_working.duckdb"]
+
+    publisher.preserve_unchanged_database_hashes(entries, previous)
+    assert entries["nba_working.duckdb"]["sha256"] == "new-file"
+    assert entries["nfl_current.duckdb"]["sha256"] == "nfl-old"
+
+
 def test_frozen_nfl_snapshot_preserves_original_predictions_and_timestamps():
     records = [{"game_id": "game-1", "projection": 21.5}]
     original = {
