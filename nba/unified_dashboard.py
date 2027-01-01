@@ -239,6 +239,35 @@ def read_report(name):
     )
 
 
+def _schedule_frame_from_payload(response_text):
+    payload = json.loads(response_text)
+    schedule = payload.get("leagueSchedule")
+    if not isinstance(schedule, dict) or not isinstance(
+        schedule.get("gameDates"), list
+    ):
+        raise ValueError("Unsupported NBA league schedule response.")
+
+    rows = []
+    for day in schedule["gameDates"]:
+        if not isinstance(day, dict) or not isinstance(day.get("games"), list):
+            raise ValueError("Invalid NBA league schedule game-date entry.")
+        for game in day["games"]:
+            rows.append(
+                {
+                    "gameId": game["gameId"],
+                    "weekNumber": game["weekNumber"],
+                    "gameStatus": game["gameStatus"],
+                    "gameDateEst": game["gameDateEst"],
+                    "gameDateTimeUTC": game["gameDateTimeUTC"],
+                    "homeTeam_teamTricode": game["homeTeam"]["teamTricode"],
+                    "awayTeam_teamTricode": game["awayTeam"]["teamTricode"],
+                }
+            )
+    if not rows:
+        raise ValueError("NBA league schedule response contains no games.")
+    return pd.DataFrame.from_records(rows)
+
+
 @st.cache_data(show_spinner=False)
 def load_schedule(manifest_path, expected_hash):
 
@@ -268,8 +297,9 @@ def load_schedule(manifest_path, expected_hash):
 
     assert fingerprint(path) == entry["sha256"].upper()
 
+    response_text = path.read_text(encoding="utf-8")
     response = NBAStatsResponse(
-        response=path.read_text(encoding="utf-8"),
+        response=response_text,
         status_code=200,
         url="https://stats.nba.com/stats/scheduleleaguev2",
     )
@@ -278,12 +308,19 @@ def load_schedule(manifest_path, expected_hash):
 
     endpoint.nba_response = response
 
-    endpoint.load_response()
-
-    frame = next(
-        item for item in endpoint.get_data_frames()
-        if "gameId" in item.columns
-    )
+    try:
+        endpoint.load_response()
+        frame = next(
+            (
+                item for item in endpoint.get_data_frames()
+                if "gameId" in item.columns
+            ),
+            None,
+        )
+    except IndexError:
+        frame = None
+    if frame is None:
+        frame = _schedule_frame_from_payload(response_text)
 
     frame = frame[
         frame["gameId"].astype(str).str.startswith("00226")
