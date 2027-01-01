@@ -142,12 +142,12 @@ def render_chart(pick):
     )
 
 
-def render_live_picks():
+def render_live_picks(loader=cached_picks):
 
     with st.spinner(
         "Loading completed projection snapshots..."
     ):
-        picks, warnings = cached_picks()
+        picks, warnings = loader()
 
     now = pd.Timestamp.now(tz="UTC")
 
@@ -340,7 +340,7 @@ def render_live_picks():
             )
 
 
-def render_top_picks():
+def render_top_picks(loader=cached_picks):
 
     st.title("Top Picks")
 
@@ -356,4 +356,4 @@ def render_top_picks():
         "Player availability may be unconfirmed."
     )
 
-    render_live_picks()
+    render_live_picks(loader)

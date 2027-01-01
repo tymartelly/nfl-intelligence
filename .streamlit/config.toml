@@ -1,16 +1,16 @@
 
 [theme]
-primaryColor = "#2563EB"
-backgroundColor = "#0B1120"
-secondaryBackgroundColor = "#172033"
-textColor = "#F1F5F9"
+primaryColor = "#34D399"
+backgroundColor = "#080D17"
+secondaryBackgroundColor = "#111827"
+textColor = "#F8FAFC"
 font = "sans serif"
 baseRadius = "8px"
 paddingTop = "1rem"
 paddingBottom = "2rem"
-dataframeHeaderBackgroundColor = "#172033"
-dataframeHeaderTextColor = "#F1F5F9"
-chartCategoricalColors = ["#60A5FA", "#34D399", "#FBBF24", "#F87171", "#A78BFA", "#22D3EE"]
+dataframeHeaderBackgroundColor = "#111827"
+dataframeHeaderTextColor = "#F8FAFC"
+chartCategoricalColors = ["#34D399", "#F8FAFC", "#60A5FA", "#FBBF24", "#F87171", "#A78BFA"]
 
 [server]
 headless = true

@@ -6,6 +6,8 @@ from cloud_data import (
     load_schedule,
     load_coverage
 )
+from cloud_top_picks import load_cloud_picks
+from top_picks.dashboard import render_top_picks
 
 st.set_page_config(
     page_title="PropTheory",
@@ -110,8 +112,4 @@ elif page == "NBA Player Predictions":
     predictions_page("NBA")
 
 elif page == "Top Picks":
-    st.header("Top Picks")
-    st.info(
-        "Existing Top Picks qualification and performance "
-        "charts are pending cloud integration."
-    )
+    render_top_picks(load_cloud_picks)
