@@ -831,13 +831,15 @@ def _verify_frozen_nfl_database() -> None:
         or frozen["completed_games"] != 240
     ):
         raise RuntimeError("The recovered Week-16 report is not the expected snapshot.")
+    # The statistical cutoff is the latest fully completed week (Week 16 until
+    # all of Week 17 is official). Partially completed weeks do not change it.
     if (
-        current_report.get("status") != "REBUILD_REQUIRED"
-        or current["latest_completed_week"] != 17
-        or current["completed_games"] != 241
+        current_report.get("status") != "CURRENT_STATISTICS_VERIFIED"
+        or current_report["statistical_changes"].get("rebuild_required") is not False
+        or current["latest_fully_completed_week"] != 16
     ):
         raise RuntimeError(
-            "Current NFL freshness changed; refusing to publish a mislabeled snapshot."
+            "Current NFL statistical cutoff changed; refusing to publish a mislabeled snapshot."
         )
     if package != current:
         raise RuntimeError(
