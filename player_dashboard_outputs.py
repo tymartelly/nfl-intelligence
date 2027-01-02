@@ -450,7 +450,6 @@ from pathlib import Path as _NFLFastPath
 from functools import lru_cache as _nfl_fast_cache
 
 from top_picks.projection_store import (
-    revision as _nfl_fast_revision,
     key as _nfl_fast_key,
 )
 
@@ -460,14 +459,11 @@ def _load_nfl_saved_projection_values(
     path,
     modified_ns,
     size,
-    current_revision,
 ):
+    # Cache key includes mtime and size, so a newly published snapshot is reloaded.
     try:
         with open(path, "r", encoding="utf-8-sig") as handle:
             payload = _nfl_fast_json.load(handle)
-
-        if payload.get("revision") != current_revision:
-            return {}
 
         if payload.get("sport", "NFL") != "NFL":
             return {}
@@ -499,11 +495,12 @@ def _contextual_estimate(position, target, game, player):
 
         stat = snapshot_path.stat()
 
+        # Served projections come from the published complete snapshot. Recomputing the
+        # source revision is far too slow (minutes) to run per selection.
         saved_values = _load_nfl_saved_projection_values(
             str(snapshot_path),
             stat.st_mtime_ns,
             stat.st_size,
-            _nfl_fast_revision("NFL"),
         )
 
         projection_key = _nfl_fast_key(

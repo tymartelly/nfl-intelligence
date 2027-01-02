@@ -90,6 +90,38 @@ def table_fingerprint(connection, table):
         "sha256": checksum.hexdigest()
     }
 
+def latest_fully_completed_week(connection, season=SEASON):
+    """Return N where every scheduled regular-season game in weeks 1..N is scored.
+
+    Statistical inputs advance only by whole weeks, so a partially completed
+    week never moves the cutoff. Returns 0 when no week is fully completed.
+    """
+    rows = connection.execute(
+        '''
+        SELECT week,
+               COUNT(*) AS scheduled,
+               COUNT(*) FILTER (
+                   WHERE home_score IS NOT NULL
+                     AND away_score IS NOT NULL
+               ) AS completed
+        FROM schedules
+        WHERE season = ?
+          AND game_type = 'REG'
+        GROUP BY week
+        ORDER BY week
+        ''',
+        [season]
+    ).fetchall()
+
+    cutoff = 0
+
+    for week, scheduled, completed in rows:
+        if scheduled == 0 or completed != scheduled:
+            break
+        cutoff = week
+
+    return cutoff
+
 def statistical_state(path=LIVE):
 
     with duckdb.connect(
@@ -130,11 +162,20 @@ def statistical_state(path=LIVE):
             row[1] for row in completed
         )
 
+        cutoff = latest_fully_completed_week(
+            connection
+        )
+
+        policy_games = [
+            row for row in completed
+            if row[1] <= cutoff
+        ]
+
         fingerprints["completed_schedule"] = {
-            "rows": len(completed),
+            "rows": len(policy_games),
             "sha256": hashlib.sha256(
                 json.dumps(
-                    completed,
+                    policy_games,
                     default=str
                 ).encode()
             ).hexdigest()
@@ -164,6 +205,8 @@ def statistical_state(path=LIVE):
         "season": SEASON,
         "latest_completed_week": latest_week,
         "completed_games": len(completed),
+        "latest_fully_completed_week": cutoff,
+        "fully_completed_games": len(policy_games),
         "fingerprints": fingerprints,
         "feature_coverage": coverage
     }
@@ -187,7 +230,7 @@ def create_checkpoint():
         assert details["rows"] > 0
 
         assert details["latest_week"] == (
-            current["latest_completed_week"]
+            current["latest_fully_completed_week"]
         ), f"Stale feature coverage: {table}"
 
     checkpoint = {
@@ -251,7 +294,7 @@ def detect_changes(path=LIVE):
         for table, details in
         current["feature_coverage"].items()
         if details["latest_week"]
-        != current["latest_completed_week"]
+        != current["latest_fully_completed_week"]
     ]
 
     return {
@@ -286,17 +329,17 @@ def advance_published_checkpoint(publication, validation, archive_hash):
     if current["season"] != SEASON:
         raise RuntimeError("Invalid statistical season")
 
-    if current["completed_games"] != validation["completed_games"]:
+    if current["fully_completed_games"] != validation["completed_games"]:
         raise RuntimeError("Completed game count mismatch")
 
-    if current["latest_completed_week"] != validation["latest_completed_week"]:
+    if current["latest_fully_completed_week"] != validation["latest_completed_week"]:
         raise RuntimeError("Completed week mismatch")
 
     for table, details in current["feature_coverage"].items():
         if details["rows"] <= 0:
             raise RuntimeError(f"Empty feature table: {table}")
 
-        if details["latest_week"] != current["latest_completed_week"]:
+        if details["latest_week"] != current["latest_fully_completed_week"]:
             raise RuntimeError(f"Stale feature table: {table}")
 
     if digest(LIVE) != live_hash:

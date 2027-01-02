@@ -133,6 +133,8 @@ def table_columns(connection, table):
 
 def completed_games(connection):
 
+    cutoff = checkpoint.latest_fully_completed_week(connection)
+
     return connection.execute("""
         SELECT
             COUNT(DISTINCT game_id),
@@ -142,7 +144,8 @@ def completed_games(connection):
           AND game_type = 'REG'
           AND home_score IS NOT NULL
           AND away_score IS NOT NULL
-    """).fetchall()[0]
+          AND week <= ?
+    """, [cutoff]).fetchall()[0]
 
 def assert_no_wal(path):
 

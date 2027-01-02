@@ -826,12 +826,9 @@ elif page == "NFL Player Predictions":
 
 elif page == "NBA Player Predictions":
 
-    if "nba_navigation" not in st.session_state:
-        st.session_state["nba_navigation"] = "Player Predictions"
+    from nba.prediction_dashboard import render_player_predictions
 
-    from nba.app import render_nba
-
-    render_nba()
+    render_player_predictions()
 
 
 

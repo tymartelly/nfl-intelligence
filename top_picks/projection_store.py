@@ -129,8 +129,21 @@ def snapshot(sport):
     return data
 
 
+SHARED_ROOT = Path("data/top_picks/shared")
+
+
+def candidate_path(sport):
+    """Work-in-progress snapshot. The website never reads this file."""
+    return SHARED_ROOT / (sport.lower() + ".candidate.json")
+
+
+def promote_candidate(sport):
+    """Replace the served snapshot with the validated candidate."""
+    os.replace(candidate_path(sport), SHARED_ROOT / (sport.lower() + ".json"))
+
+
 def publish(sport, rev, values, records, counts,
-            complete=True):
+            complete=True, candidate=False):
     import json
     import os
     import tempfile
@@ -142,10 +155,15 @@ def publish(sport, rev, values, records, counts,
             "Source changed during projection calculation."
         )
 
-    root = Path("data/top_picks/shared")
+    root = SHARED_ROOT
     root.mkdir(parents=True, exist_ok=True)
 
-    destination = root / (sport.lower() + ".json")
+    # Writers that are not final write to the candidate file only, so the
+    # served snapshot is replaced exclusively through promote_candidate().
+    destination = (
+        candidate_path(sport) if candidate
+        else root / (sport.lower() + ".json")
+    )
 
     payload = {
         "sport": sport,

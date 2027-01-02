@@ -182,12 +182,18 @@ try {
         Write-Warning "Statistical refresh failed: $_"
     }
 
-    # Shared NFL projection refresh
-    Write-Host "Refreshing saved NFL projections..."
-    & $Python -m top_picks.publish_shared NFL
+    # Hourly runs never regenerate the saved NFL projection snapshot.
+    # Projections change only when the completed-week statistical refresh publishes.
+    if ($Mode -eq "hourly") {
+        Write-Host "Hourly mode: saved NFL projections left unchanged."
+    }
+    else {
+        Write-Host "Refreshing saved NFL projections..."
+        & $Python -m top_picks.publish_shared NFL
 
-    if ($LASTEXITCODE -ne 0) {
-        Write-Warning "NFL projection publication failed."
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "NFL projection publication failed."
+        }
     }
 
 

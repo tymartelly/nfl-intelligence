@@ -176,10 +176,16 @@ def prepare_pbp(source, directory):
 
 def verify_game_coverage(database, frame):
 
+    from nfl_automation.statistical_checkpoint import (
+        latest_fully_completed_week
+    )
+
     with duckdb.connect(
         str(database),
         read_only=True
     ) as connection:
+
+        cutoff = latest_fully_completed_week(connection)
 
         games = connection.execute("""
             SELECT game_id
@@ -188,7 +194,8 @@ def verify_game_coverage(database, frame):
               AND game_type = 'REG'
               AND home_score IS NOT NULL
               AND away_score IS NOT NULL
-        """).fetchall()
+              AND week <= ?
+        """, [cutoff]).fetchall()
 
     completed = {
         row[0] for row in games

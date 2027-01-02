@@ -373,15 +373,15 @@ def run():
         print("Weather: EXCLUDED")
         print("Historical matchups: EXCLUDED")
         print(
-            "Latest completed week:",
+            "Latest fully completed week:",
             changes["statistics"][
-                "latest_completed_week"
+                "latest_fully_completed_week"
             ]
         )
         print(
-            "Completed games:",
+            "Fully completed games:",
             changes["statistics"][
-                "completed_games"
+                "fully_completed_games"
             ]
         )
         print(

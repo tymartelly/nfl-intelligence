@@ -1,9 +1,10 @@
 
-import argparse, math, hashlib, json
+import argparse, math, hashlib, json, os, time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 import pandas as pd
-from top_picks.projection_store import revision,snapshot,publish,key
+from top_picks.projection_store import revision,snapshot,publish,key,candidate_path,promote_candidate
 ROUTES={'QB':('passing_yards','passing_attempts','rushing_yards'),'RB':('rushing_yards','rushing_attempts','receptions'),'WR':('receiving_yards','receptions'),'TE':('receiving_yards','receptions')}
 TARGETS=('pts','ast','reb','pra','fg3m','stl','blk','dd','td')
 def record(sport,game,player,target,value,name,team,position,start,matchup):
@@ -120,9 +121,10 @@ def enable_nfl_performance_cache():
 
 
 def _previous_nfl():
-    path=Path('data/top_picks/shared/nfl.json')
-    if not path.exists(): return None
-    return json.loads(path.read_text(encoding='utf-8-sig'))
+    # Resume from an unfinished candidate when present, otherwise reuse the served snapshot.
+    for path in (candidate_path('NFL'), Path('data/top_picks/shared/nfl.json')):
+        if path.exists(): return json.loads(path.read_text(encoding='utf-8-sig'))
+    return None
 
 def nfl():
     from player_dashboard_games import load_dashboard_games
@@ -167,15 +169,14 @@ def nfl():
         publish(
             'NFL', source_revision,
             values, records, counts,
-            complete=False
+            complete=False, candidate=True
         )
         print(
             'NFL saved:', len(records),
             'projections', flush=True
         )
+    counts.update(expected_games=len(games), games_completed=len(done))
     return values,records,counts
-
-def nba():
     from nba.unified_dashboard import get_schedule,load_preview,fingerprint
     from nba.research_dashboard import team_directory
     from nba.automation.depth_chart_positions import apply_positions
@@ -226,15 +227,39 @@ def _unchanged(sport,rev,values,records):
     old=json.loads(path.read_text(encoding='utf-8-sig'))
     return old.get('revision')==rev and old.get('complete') is True and _content_digest(old['values'],old['records'])==_content_digest(values,records)
 
+def _validate_complete(sport,values,records,counts):
+    if len({(r['game_id'],r['player_id'],r['target']) for r in records})!=len(records): raise RuntimeError('Duplicate projection keys')
+    if sport=='NFL':
+        if counts['games_completed']!=counts['expected_games'] or counts['expected_games']==0: raise RuntimeError('Incomplete NFL candidate; served snapshot kept')
+        if not records: raise RuntimeError('NFL candidate has no projections; served snapshot kept')
+
+@contextmanager
+def _publish_lock(sport):
+    # Exclusive lock so concurrent publishers cannot interleave candidate writes or promotion.
+    lock=Path('data/top_picks/shared')/(sport.lower()+'.publish.lock')
+    lock.parent.mkdir(parents=True,exist_ok=True)
+    if lock.exists() and time.time()-lock.stat().st_mtime>6*3600: lock.unlink()
+    try: fd=os.open(lock,os.O_CREAT|os.O_EXCL|os.O_WRONLY)
+    except FileExistsError: raise SystemExit(f'{sport} publication already running (lock {lock}); served snapshot unchanged')
+    os.write(fd,str(os.getpid()).encode()); os.close(fd)
+    try: yield
+    finally: lock.unlink(missing_ok=True)
+
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('sport',choices=['NFL','NBA']);parser.add_argument('--force',action='store_true');args=parser.parse_args()
-    sport=args.sport; rev=revision(sport)
-    if not args.force and snapshot(sport) is not None:
-        print(sport,'shared snapshot already current');return
-    values,records,counts=(nfl if sport=='NFL' else nba)()
-    if len({(r['game_id'],r['player_id'],r['target']) for r in records})!=len(records): raise RuntimeError('Duplicate projection keys')
-    if _unchanged(sport,rev,values,records):
-        print(sport,'projection content unchanged; snapshot not rewritten',flush=True);return
-    publish(sport,rev,values,records,counts)
-    print(sport,'PUBLISHED',len(records),'numeric projections',counts,flush=True)
+    sport=args.sport
+    with _publish_lock(sport):
+        rev=revision(sport)
+        if not args.force and snapshot(sport) is not None:
+            print(sport,'shared snapshot already current');return
+        values,records,counts=(nfl if sport=='NFL' else nba)()
+        _validate_complete(sport,values,records,counts)
+        if _unchanged(sport,rev,values,records):
+            print(sport,'projection content unchanged; snapshot not rewritten',flush=True)
+            if candidate_path(sport).exists(): candidate_path(sport).unlink()
+            return
+        publish(sport,rev,values,records,counts,complete=True,candidate=True)
+        promote_candidate(sport)
+        print(sport,'PUBLISHED',len(records),'numeric projections',counts,flush=True)
 if __name__=='__main__': main()
+

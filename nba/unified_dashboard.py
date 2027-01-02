@@ -869,10 +869,8 @@ def render_unified_predictions():
             )
 
         elif availability == "STALE":
-
-            st.warning(
-                "Official injury report is outdated."
-            )
+            # Freshness classification is preserved; the visible banner is suppressed.
+            pass
 
 
 
