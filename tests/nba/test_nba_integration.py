@@ -137,8 +137,9 @@ def test_main_nba_route_keeps_player_predictions_default(monkeypatch):
 
     assert not app.exception
     assert app.sidebar.radio(
-        key="nba_navigation"
-    ).value == "Player Predictions"
+        key="unified_sports_navigation"
+    ).value == "NBA Player Predictions"
+    assert len(app.sidebar.radio) == 1
 
 
 def test_nba_dashboard(monkeypatch):

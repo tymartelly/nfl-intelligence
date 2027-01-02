@@ -113,6 +113,7 @@ function Invoke-StatisticalRefresh {
         throw "Post-publication verification failed."
     }
 
+    $script:StatisticsPublished = $true
     Write-Host "Statistical refresh publication: PASS"
 }
 
@@ -173,6 +174,7 @@ try {
     # A failed statistical rebuild must not skip the projection publish.
     # The snapshot is revision-gated, so it always matches the live DB it read.
     $StatisticalFailure = $null
+    $StatisticsPublished = $false
 
     try {
         Invoke-StatisticalRefresh
@@ -182,10 +184,12 @@ try {
         Write-Warning "Statistical refresh failed: $_"
     }
 
-    # Hourly runs never regenerate the saved NFL projection snapshot.
-    # Projections change only when the completed-week statistical refresh publishes.
-    if ($Mode -eq "hourly") {
-        Write-Host "Hourly mode: saved NFL projections left unchanged."
+    # Full prediction regeneration is expensive. Run it only when the statistical
+    # refresh published new inputs, or when no served snapshot exists yet.
+    $SnapshotPresent = Test-Path (Join-Path $Root "data\top_picks\shared\nfl.json")
+
+    if (-not $StatisticsPublished -and $SnapshotPresent) {
+        Write-Host "Statistical inputs unchanged: saved NFL projections left unchanged."
     }
     else {
         Write-Host "Refreshing saved NFL projections..."
