@@ -128,7 +128,23 @@ def get_position_targets(position, mode=None):
     return POSITION_TARGETS[position]
 
 
+_AUTHORIZATION_CACHE = {}
+
+
 def get_dashboard_authorization():
+    # The catalog read is expensive and only depends on the catalog database
+    # file, so it is reused until that file changes.
+    from player_model_guard import DB_PATH as CATALOG_DB_PATH
+
+    stat = CATALOG_DB_PATH.stat()
+    key = (str(CATALOG_DB_PATH), stat.st_mtime_ns, stat.st_size)
+    if key not in _AUTHORIZATION_CACHE:
+        _AUTHORIZATION_CACHE.clear()
+        _AUTHORIZATION_CACHE[key] = _build_dashboard_authorization()
+    return dict(_AUTHORIZATION_CACHE[key])
+
+
+def _build_dashboard_authorization():
 
     status = get_authorization_status()
 

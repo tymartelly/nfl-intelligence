@@ -48,6 +48,40 @@ def _read_availability(path: str, modified_ns: int, size: int):
     return frame
 
 
+@lru_cache(maxsize=8)
+def _availability_index(
+    path: str,
+    modified_ns: int,
+    size: int,
+    expected_sha256: str,
+):
+    """Verify the availability file once per file version.
+
+    Returns {(game_id, player_id, team_id): set_of_statuses} for matched,
+    pregame-eligible rows. Caching is keyed on file identity, so a newly
+    published file is verified and indexed on its next read.
+    """
+    assert fingerprint(Path(path).read_bytes()) == expected_sha256
+
+    frame = _read_availability(path, modified_ns, size)
+
+    eligible = frame[
+        frame["identity_status"].eq("MATCHED")
+        & frame["pregame_eligible"].eq(True)
+    ].dropna(subset=["game_id", "player_id", "team_id", "status"])
+
+    keys = zip(
+        eligible["game_id"].astype(str),
+        eligible["player_id"].astype(int),
+        eligible["team_id"].astype(int),
+    )
+
+    index = {}
+    for key, status in zip(keys, eligible["status"]):
+        index.setdefault(key, set()).add(str(status))
+    return index
+
+
 def get_availability(game_id, player_id, team_id):
 
     pointer = ROOT / "latest_normalized_injuries.json"
@@ -91,34 +125,23 @@ def get_availability(game_id, player_id, team_id):
 
     path = resolve_portable_path(report["availability_file"])
 
-    assert fingerprint(path.read_bytes()) == (
-        report["availability_sha256"]
-    )
-
     stat = path.stat()
-    frame = _read_availability(
+    index = _availability_index(
         str(path),
         stat.st_mtime_ns,
         stat.st_size,
+        report["availability_sha256"],
     )
 
-    matches = frame[
-        frame["game_id"].eq(str(game_id))
-        & frame["player_id"].eq(int(player_id))
-        & frame["team_id"].eq(int(team_id))
-        & frame["identity_status"].eq("MATCHED")
-        & frame["pregame_eligible"].eq(True)
-    ]
-
-    if matches.empty:
-        return "UNKNOWN"
-
-    statuses = matches["status"].unique()
+    statuses = index.get(
+        (str(game_id), int(player_id), int(team_id)),
+        set(),
+    )
 
     if len(statuses) != 1:
         return "UNKNOWN"
 
-    status = str(statuses[0])
+    status = next(iter(statuses))
 
     if status not in {
         "OUT",

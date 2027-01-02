@@ -54,3 +54,31 @@ def test_concurrent_publisher_is_refused_while_lock_held(workspace):
             with shared._publish_lock("NFL"):
                 pass
     assert not (workspace / "nfl.publish.lock").exists()
+
+
+def test_stale_lock_from_dead_local_process_is_recovered(workspace, monkeypatch):
+    lock = workspace / "nfl.publish.lock"
+    lock.write_text(json.dumps({"pid": 4242, "host": shared.socket.gethostname()}), encoding="utf-8")
+    monkeypatch.setattr(shared, "_pid_alive", lambda pid: False)
+    with shared._publish_lock("NFL"):
+        assert json.loads(lock.read_text(encoding="utf-8"))["pid"] == shared.os.getpid()
+    assert not lock.exists()
+
+
+def test_lock_owned_by_live_process_is_never_recovered(workspace, monkeypatch):
+    lock = workspace / "nfl.publish.lock"
+    lock.write_text(json.dumps({"pid": 4242, "host": shared.socket.gethostname()}), encoding="utf-8")
+    monkeypatch.setattr(shared, "_pid_alive", lambda pid: True)
+    with pytest.raises(SystemExit, match="already running"):
+        with shared._publish_lock("NFL"):
+            pass
+    assert lock.exists()
+
+
+def test_lock_from_another_host_is_not_recovered(workspace):
+    lock = workspace / "nfl.publish.lock"
+    lock.write_text(json.dumps({"pid": 4242, "host": "some-other-machine"}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="already running"):
+        with shared._publish_lock("NFL"):
+            pass
+    assert lock.exists()

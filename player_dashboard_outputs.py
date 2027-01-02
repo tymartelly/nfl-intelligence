@@ -104,12 +104,30 @@ def _contextual_estimate_original(position, target, game, player):
         return None, str(exc)
 
 
+_SEASON_AVERAGE_CACHE = {}
+
+
 def _season_average(position, target, game, player):
     source = SEASON_AVERAGE_SOURCE.get(target) or TARGET_SOURCE_COLUMNS.get(target)
     if source is None:
         return None, 0
-    from player_feature_data import build_pregame_features
+    from player_feature_data import CURRENT_DB_PATH, build_pregame_features
 
+    stat = CURRENT_DB_PATH.stat()
+    key = (
+        str(game["game_id"]), str(player["player_id"]), str(game["cutoff_utc"]),
+        int(game["season"]), source, stat.st_mtime_ns, stat.st_size,
+    )
+    if key not in _SEASON_AVERAGE_CACHE:
+        if len(_SEASON_AVERAGE_CACHE) > 4096:
+            _SEASON_AVERAGE_CACHE.clear()
+        _SEASON_AVERAGE_CACHE[key] = _compute_season_average(
+            build_pregame_features, source, game, player
+        )
+    return _SEASON_AVERAGE_CACHE[key]
+
+
+def _compute_season_average(build_pregame_features, source, game, player):
     try:
         package = build_pregame_features(
             game_id=str(game["game_id"]),

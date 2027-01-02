@@ -1,5 +1,5 @@
 
-import argparse, math, hashlib, json, os, time
+import argparse, math, hashlib, json, os, socket, time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -233,15 +233,47 @@ def _validate_complete(sport,values,records,counts):
         if counts['games_completed']!=counts['expected_games'] or counts['expected_games']==0: raise RuntimeError('Incomplete NFL candidate; served snapshot kept')
         if not records: raise RuntimeError('NFL candidate has no projections; served snapshot kept')
 
+def _pid_alive(pid):
+    # os.kill(pid, 0) would terminate the process on Windows, so query it instead.
+    if os.name == 'nt':
+        import ctypes
+        STILL_ACTIVE, PROCESS_QUERY_LIMITED_INFORMATION = 259, 0x1000
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            return bool(kernel32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+def _recover_stale_lock(lock):
+    # A lock is reclaimed only when its owner is verifiably gone on this host.
+    try: owner=json.loads(lock.read_text(encoding='utf-8'))
+    except (OSError, ValueError): return False
+    if owner.get('host')!=socket.gethostname(): return False
+    if _pid_alive(int(owner.get('pid',-1))): return False
+    lock.unlink(missing_ok=True)
+    return True
+
 @contextmanager
 def _publish_lock(sport):
     # Exclusive lock so concurrent publishers cannot interleave candidate writes or promotion.
     lock=Path('data/top_picks/shared')/(sport.lower()+'.publish.lock')
     lock.parent.mkdir(parents=True,exist_ok=True)
-    if lock.exists() and time.time()-lock.stat().st_mtime>6*3600: lock.unlink()
     try: fd=os.open(lock,os.O_CREAT|os.O_EXCL|os.O_WRONLY)
-    except FileExistsError: raise SystemExit(f'{sport} publication already running (lock {lock}); served snapshot unchanged')
-    os.write(fd,str(os.getpid()).encode()); os.close(fd)
+    except FileExistsError:
+        if not _recover_stale_lock(lock): raise SystemExit(f'{sport} publication already running (lock {lock}); served snapshot unchanged')
+        fd=os.open(lock,os.O_CREAT|os.O_EXCL|os.O_WRONLY)
+    os.write(fd,json.dumps({'pid':os.getpid(),'host':socket.gethostname()}).encode()); os.close(fd)
     try: yield
     finally: lock.unlink(missing_ok=True)
 

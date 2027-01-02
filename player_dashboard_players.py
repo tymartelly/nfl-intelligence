@@ -27,6 +27,19 @@ SOURCE_PATHS = {
 BASE_URL = "https://github.com/nflverse/nflverse-data/releases/download/"
 
 
+_CSV_CACHE = {}
+
+
+def _read_verified_csv(path, digest):
+    """Parse a staged CSV once per verified content digest."""
+    key = (str(path), digest)
+    if key not in _CSV_CACHE:
+        if len(_CSV_CACHE) >= 16:
+            _CSV_CACHE.clear()
+        _CSV_CACHE[key] = pd.read_csv(path, low_memory=False)
+    return _CSV_CACHE[key]
+
+
 def load_upcoming_sources(season, cutoff, staging_root=STAGING_ROOT):
     """Load verified locally staged source bytes observed before the cutoff."""
     cutoff = pd.Timestamp(cutoff)
@@ -60,7 +73,7 @@ def load_upcoming_sources(season, cutoff, staging_root=STAGING_ROOT):
             digest = hashlib.file_digest(file, "sha256").hexdigest()
         if digest != item.get("content_sha256"):
             raise ValueError(f"{name} snapshot fingerprint mismatch")
-        frames[name] = pd.read_csv(path, low_memory=False)
+        frames[name] = _read_verified_csv(path, digest).copy()
         provenance[name] = {
             "url": expected_url,
             "retrieved_at": retrieved.isoformat(),
